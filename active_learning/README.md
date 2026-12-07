@@ -70,14 +70,15 @@ MinIO 接通后替换 `RegistrySurrogate` 的 ref 解析层，接口不变。
 | `DbPoolReader` | `doe:{code}` → `doe_design.params_json.candidates`（约束库 T0 重建落表的读取端；形状校验）；写入端属约束库接真，另切片 |
 | `assemble_service` | main 与单测共用的真库装配：bundle 从 registry 行构造（feature_set_version 经 `feature_set` 表解析，缺失拒绝——provenance 不容猜测）；`metrics_allowed` 装配指标绑定（单指标 surrogate，越界指标 400——防 provenance 混淆） |
 
-**训练侧落工件**：`save_artifact` API 就绪，skeleton/lifecycle 注册链路接线属训练侧
-接真（保留项 5 方向），本切片未动（lifecycle 注册仍走内存替身列口径）。
+**训练侧落工件**：~~`save_artifact` API 就绪，skeleton/lifecycle 注册链路接线属
+训练侧接真~~ **R3.11 已接**——skeleton/lifecycle T0 注册即落工件，注册行真 DDL
+列口径（version/stage/artifact_ref），`RegistrySurrogate` 可直接加载生命周期
+注册的模型（等价闭环测试钉住）。
 
 ## 替身清单（接真依赖时逐项替换）
 
 - ~~`emit` 事件汇~~ **R3.9 已接**：`pg_event_sink` 落 `domain_event`
 - ~~`surrogate` / `pool_reader`~~ **R3.10 已接**：`RegistrySurrogate` / `DbPoolReader`
-- 剩余替身：MinIO 工件外移（现 `db://` 落 model_artifact 表）；训练侧注册链路落
-  `save_artifact`（skeleton/lifecycle 仍内存替身列口径，保留项 5）；幂等跨实例
+- 剩余替身：MinIO 工件外移（现 `db://` 落 model_artifact 表）；幂等跨实例
   共享；推荐批次落表（001 有 `recommendation` 表但候选池/批次语义待对齐）；事件
   投递 outbox 化（现落库后同事务同步消费）

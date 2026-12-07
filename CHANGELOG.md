@@ -5,6 +5,54 @@
 
 ---
 
+## [R3.11 · 训练侧落工件：注册链路接 save_artifact + 替身列口径对齐真 DDL] · 2026-12-07
+
+**主矛盾**：`save_artifact` API 就绪但训练侧未接——模型注册链路仍走「minio:// 假引用 + 指纹校验和替身 + 内存替身列名」，注册行与真 DDL 双口径（保留项 5 的 model_registry 部分）。本切片把训练产物落真工件表，并把 lifecycle 注册行列名逐字对齐 001 DDL。
+
+### 变更
+
+- **T0 注册即落工件**（`lifecycle/store.py`）：`register` 签名改为
+  `artifact_payload + feature_set_id + metrics`——门禁全过先 `save_artifact`
+  落 model_artifact（append-only），注册行 `artifact_ref = db://model_artifact/<version>`；
+  **门禁失败不落工件**（append-only 表不允许为失败候选留孤儿工件）。
+  事件 payload 保持契约字段名（model_version/feature_set_version…），行列名走 DDL——
+  事件口径与存储口径各自对齐各自的权威
+- **真 DDL 列口径**（保留项 5 的 model_registry 部分收口）：注册行列名
+  `version` / `stage` / `artifact_ref` / `feature_set_id` / `dataset_snapshot_id` /
+  `metrics_json`（门禁报告移入 `metrics_json.gate_report`，§5.5 口径），
+  替身列 `model_version` / `model_stage` / `artifact_uri` / `artifact_checksum` /
+  `feature_fingerprint` / `gate_report` 全部消除；由「列名 ⊆
+  `datahub.mapping.TABLE_SPECS["model_registry"]` 规格」断言机械钉住
+- **T1 守卫升级**：守卫①由「指标指纹替身比对」改为 **`load_artifact` checksum
+  复算**（真校验，防静默损坏）+ artifact_ref 协议核对；守卫②改为
+  feature_set 行 `definition_hash` 与 B07 工厂指纹比对（真 DDL 列）
+- **训练实现接真**（`skeleton/pipeline.py` + `lifecycle/gates.py`）：
+  `BaggedEnsemble`（回放替身）→ `TreeEnsemble`（生产实现，同 seed 同输入
+  逐位一致、等价测试已钉住）——训练产物即可序列化落工件，G1 复现性检查
+  不再借回放替身；回放世界模型不受影响（`tests/replay` 未动）
+- **feature_set 行真 DDL 口径**（`skeleton/pipeline.py` step3）：`version` /
+  `definition_hash` / `generator_version`，替身列 `features` / `fingerprint` /
+  `source` 消除
+- **内存镜像补齐**：`skeleton/store.py` `APPEND_ONLY_TABLES` 增加
+  `model_artifact`（005 触发器镜像）
+- **闭环验证**：新测试钉住「训练侧落工件 → `RegistrySurrogate` 加载 →
+  逐位复现管线预测」——训练侧与推理侧自此同一条工件链路
+- 测试 424 → 426 项（lifecycle 41→44、skeleton/features 断言同步）；CI
+  `--expect` 424 → 426
+
+### 关键立场
+
+- **工件落表以门禁通过为前提**：先 `save_artifact` 后入册同一函数体内完成，
+  失败路径两者皆不发生——T0 的「全过才落地」语义覆盖工件与注册行
+- `artifact_fingerprint`（指标指纹替身函数）删除：checksum 单一来源为
+  `save_artifact` 的规范化 JSON sha256，T1 复算即 `load_artifact` 校验
+- MinIO 仍未接：工件落 `model_artifact` 表（`db://` 协议），模型卡 §1 改读
+  真实 checksum；工件外移对象存储时协议层替换，接口不变
+- 真库 uuid FK 写入接线（feature_set_id/dataset_snapshot_id 落 uuid）不属本切片，
+  列名口径已就位（见 mapping 注释）
+
+---
+
 ## [R3.10 · active-learning 接真：模型工件存储 + 注册表加载 + 候选池落表读取] · 2026-12-07
 
 **主矛盾**：active-learning 的两个核心端口（surrogate / pool_reader）此前是必配替身——运行期「诚实失败」而非真推荐。本切片把两者接到真库。

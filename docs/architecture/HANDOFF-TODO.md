@@ -73,7 +73,7 @@ CI `migrations` job 持续守护。断言覆盖：24 表 / 10 枚举 / 20 表 FO
 
 ### 5. [ ] 保留项 5：替身口径清单替换为生产实现（长期项，一期不实现）
 
-五项替身的生产替换路径（仅在验收汇总 §6 维护清单）：①artifact 校验和（现=指标指纹 sha256 → MinIO 字节流哈希）；②影子观察量（重复探测计 prediction_log → 真实请求节拍）；③灰度分流（阶梯替身 → 真实流量分片）；④C2/T2 中位偏差（合成对拍 → 真实双版本在线对拍）；⑤OOD 两级 severe 拒答替身。
+五项替身的生产替换路径（仅在验收汇总 §6 维护清单）：①~~artifact 校验和~~ **R3.11 已接真**（`save_artifact` 规范化 JSON sha256 + T1 `load_artifact` 复算；MinIO 字节流哈希待对象存储接入）；②影子观察量（重复探测计 prediction_log → 真实请求节拍）；③灰度分流（阶梯替身 → 真实流量分片）；④C2/T2 中位偏差（合成对拍 → 真实双版本在线对拍）；⑤OOD 两级 severe 拒答替身。model_registry / feature_set 替身**列口径**已对齐真 DDL（R3.11，列名 ⊆ mapping 规格断言钉住）。
 
 ### 6. [x] R3 首轮：B05 数据导入 + QC 阻断级规则引擎（已交付，2026-12-07）
 
@@ -246,13 +246,33 @@ registry 行构造，provenance 不容猜测）+ `metrics_allowed` 装配指标�
 未接（lifecycle 注册仍内存替身列口径，保留项 5）；append-only 表无清理段
 （superuser 也被拦，跨轮靠 down 重建）。
 
-### 15. [ ] 下一轮接续点（R3.11 建议）
+### 15. [x] R3.11：训练侧落工件 + 替身列口径对齐真 DDL（已交付，2026-12-07）
+
+**交付**：T0 注册即落工件——门禁全过先 `save_artifact`（append-only
+model_artifact）再入册，失败候选不落工件（append-only 无孤儿）；注册行
+真 DDL 列口径（version/stage/artifact_ref/feature_set_id/dataset_snapshot_id/
+metrics_json，门禁报告移入 `metrics_json.gate_report`），「列名 ⊆ mapping
+规格」断言机械钉住（**保留项 5 的 model_registry 部分收口**）；T1 守卫①
+升级为 `load_artifact` checksum 复算（真校验）、守卫②走 feature_set.
+`definition_hash`；训练实现 BaggedEnsemble → TreeEnsemble（逐位等价已钉住，
+训练产物即可序列化；G1 复现不再借回放替身）；feature_set 行真 DDL 口径
+（definition_hash/generator_version）；内存镜像 APPEND_ONLY 补 model_artifact；
+闭环测试钉住「训练落工件 → RegistrySurrogate 加载 → 逐位复现预测」。
+测试 424 → 426 项（CI `--expect` 同步）。
+**立场**：工件落表以门禁通过为前提（先落工件后入册同一函数体，失败路径
+两者皆不发生）；事件 payload 保持契约字段名、行列名走 DDL——各自对齐
+各自的权威；`artifact_fingerprint` 指纹替身函数删除，checksum 单一来源 =
+规范化 JSON sha256；MinIO 仍未接（`db://` 协议外移时替换，接口不变）。
+
+### 16. [ ] 下一轮接续点（R3.12 建议）
 
 - **B08 前端启动**：data-hub + experiment + prediction + optimization +
-  active-learning 五条链路全部可接；推荐闭环服务面 + 传输面 + 数据面均已闭合
-- **训练侧落工件**：skeleton/lifecycle 注册链路接 `save_artifact`（同切片顺带
-  处理 lifecycle 替身列口径 → 真 DDL 口径，即保留项 5 的一部分）
+  active-learning 五条链路全部可接；推荐闭环服务面 + 传输面 + 数据面均闭合，
+  训练侧工件链路也已打通（R3.11）
 - **约束库 T0 重建落表**：`doe_design.params_json.candidates` 的写入端
+  （补全候选池生产侧，与 DbPoolReader 对齐）
+- **真库写侧接线**：model_registry / feature_set / dataset_snapshot 的
+  uuid FK 图谱落 pg（列名口径已就位，R3.11）
 - **B10** 权限矩阵细表 + RLS 策略测试；**B11** 气隙离线包与三层回滚演练；
   **B13** 剩余（import-linter、OpenAPI diff）
 - **B12** 白皮书改写（卡客户基线确认）；**B14** 多材料体系配置化扩展验证（卡一期闭环）
