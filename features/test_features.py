@@ -78,7 +78,10 @@ class TestSingleSource(unittest.TestCase):
     def test_registry_row_has_fingerprint(self):
         rows = self.pipe.store.where("feature_set")
         self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]["fingerprint"], F.get_approved().fingerprint())
+        # 真 DDL 列口径（R3.11）：定义哈希落 definition_hash 列
+        self.assertEqual(rows[0]["definition_hash"],
+                         F.get_approved().fingerprint())
+        self.assertEqual(rows[0]["generator_version"], "features.factory")
         self.assertEqual(rows[0]["version"], F.CURRENT_VERSION)
 
     def test_registration_audited(self):

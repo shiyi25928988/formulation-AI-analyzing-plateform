@@ -30,7 +30,7 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 from tests.replay import synthetic as world          # noqa: E402  合成世界单一来源
-from tests.replay.surrogate import BaggedEnsemble    # noqa: E402  代理模型替身
+from active_learning.surrogate import TreeEnsemble   # noqa: E402  生产 surrogate 实现
 from features import factory as ffactory             # noqa: E402  特征单一来源（B07）
 from ingest import (                                 # noqa: E402  B05：QC 单一来源
     DEFAULT_RULE_SET, DataImporter, blocking_problems,
@@ -91,7 +91,7 @@ class SkeletonPipeline:
         # 自带简化门禁；model_type 与生命周期编排一致，版本号空间独立。
         self.gate_caliber = gate_caliber
         self.model_type = "lgbm-reg"
-        self.model = {}                   # metric_code -> BaggedEnsemble
+        self.model = {}                   # metric_code -> TreeEnsemble（生产实现）
         self.calib = {}                   # metric_code -> {level: half_width}
         self.eval_rows = None             # 固定评估集（门禁可比性）
         self.feature_set_version = None
@@ -191,7 +191,9 @@ class SkeletonPipeline:
     def step3_feature_set(self) -> str:
         """feature_set_version 取自版本化特征工厂（features.factory，
         训练与服务共用同一实现）。版本 FS-vX.Y 对齐 B04 契约 pattern；
-        指纹 = 定义内容哈希，注册行 + 审计事件可反查（ADR-04）。"""
+        指纹 = 定义内容哈希。feature_set 行走真 DDL 列口径（001 §9：
+        version / definition_hash / generator_version，R3.11 对齐）；
+        指纹经审计事件与 metrics_json 可反查（ADR-04）。"""
         factory = ffactory.get_approved()          # 未注册（draft）即拒绝
         self.feature_factory = factory
         fp = factory.fingerprint()
@@ -199,9 +201,8 @@ class SkeletonPipeline:
             self.store.insert("feature_set", {
                 "tenant_id": self.store.tenant_id,
                 "version": factory.version,
-                "features": factory.feature_names(),
-                "fingerprint": fp,
-                "source": "features.factory"})
+                "definition_hash": fp,
+                "generator_version": "features.factory"})
             self.store.emit("model-lifecycle-svc", "FeatureSetRegistered",
                             {"feature_set_version": factory.version,
                              "fingerprint": fp},
@@ -231,7 +232,10 @@ class SkeletonPipeline:
     def _fit_one(self, code: str, train_rows: list[dict]) -> None:
         X = [self._feat(r["x"]) for r in train_rows]
         y = [r["measured"][code] for r in train_rows]
-        model = BaggedEnsemble(n_trees=25, seed=self.seed)
+        # 生产 surrogate 实现（R3.11）：TreeEnsemble 与回放 BaggedEnsemble
+        # 同 seed 同输入逐位一致（active_learning 等价测试钉住），
+        # 训练产物即可序列化落 model_artifact（save_artifact 口径）。
+        model = TreeEnsemble(n_trees=25, seed=self.seed)
         model.fit(X, y)
         holdout = self.eval_rows or []
         resid = sorted(abs(model.predict(self._feat(r["x"])) - r["measured"][code])
@@ -256,11 +260,15 @@ class SkeletonPipeline:
                             train_rows: list) -> dict:
         """G0–G5 → T0 注册。失败 = 不入册 + ModelGateFailed，旧版本继续服务。
 
-        model_registry 行统一由 ModelLifecycleStore 建立（保留项 6：消除
-        骨架简化行与生命周期行的双 schema）。
+        R3.11：注册即落工件——门禁全过先 ``save_artifact``（append-only
+        model_artifact，训练产物 = TreeEnsemble 序列化），再入册真 DDL
+        列口径行（version/stage/artifact_ref…）；门禁失败不落工件
+        （append-only 表不允许为失败候选留下孤儿工件）。
         """
         from lifecycle.gates import run_register_gate     # 延迟导入，避免循环
-        from lifecycle.store import (ModelLifecycleStore, artifact_fingerprint)
+        from lifecycle.pipeline import (artifact_payload_from,
+                                        feature_set_id_of)
+        from lifecycle.store import ModelLifecycleStore
 
         report = run_register_gate(self, prev_rmse=prev_rmse,
                                    caliber=self.gate_caliber,
@@ -268,18 +276,17 @@ class SkeletonPipeline:
         m = report["metrics"]
         row = ModelLifecycleStore(self.store).register(
             model_version=model_version, model_type=self.model_type,
-            artifact_uri=f"minio://artifacts/{model_version}.pkl",
-            artifact_checksum=artifact_fingerprint(model_version, m),
+            artifact_payload=artifact_payload_from(self),
             feature_set_version=m.get("feature_set_version"),
-            feature_fingerprint=m.get("feature_fingerprint"),
+            feature_set_id=feature_set_id_of(self.store,
+                                             m.get("feature_set_version")),
             dataset_snapshot_id=m.get("dataset_snapshot_id"),
             gate_report={k: report[k]
-                         for k in ("passed", "checked_rules", "results")})
+                         for k in ("passed", "checked_rules", "results")},
+            metrics=m)
         if row is None:
             failed = [r for r in report["results"] if r["status"] == "FAIL"]
             raise StoreError(f"gate failed ({report.failed_rule}): {failed}")
-        self.store.update("model_registry", row["id"],
-                          {"metrics_json": {"gate": m}})
         self.model_version = model_version
         return report
 

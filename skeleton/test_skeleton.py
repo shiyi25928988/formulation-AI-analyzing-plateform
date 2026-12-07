@@ -212,14 +212,14 @@ class TestStep8Retrain(unittest.TestCase):
         self.assertEqual(g1_default["status"], "FAIL", g1_default["detail"])
 
     def test_gate_failure_not_registered(self):
-        """门禁失败 = 不入册 + ModelGateFailed 留痕（G0 指纹被篡改）。"""
+        """门禁失败 = 不入册 + ModelGateFailed 留痕（G0 定义哈希被篡改）。"""
         store = SkeletonStore()
         pipe = P.SkeletonPipeline(store, seed=11)
         pipe.step1_import(make_world_rows(seed=11))
         pipe.step2_snapshot("initial")
         pipe.step3_feature_set()
         row = store.where("feature_set", version=pipe.feature_set_version)[0]
-        row["fingerprint"] = "sha256:tampered"
+        row["definition_hash"] = "sha256:tampered"
         with self.assertRaises(StoreError):
             pipe.step4_train()
         self.assertEqual(store.where("model_registry"), [])
@@ -229,7 +229,8 @@ class TestStep8Retrain(unittest.TestCase):
 
 class TestRegistrySingleSchema(unittest.TestCase):
     def test_no_legacy_skeleton_rows(self):
-        """保留项 6：model_registry 只有生命周期 schema，无骨架简化行。"""
+        """保留项 5+6：model_registry 只有真 DDL schema（R3.11 列口径
+        对齐 001：version/stage/artifact_ref…），无骨架替身列。"""
         store, pipe, _ = fresh_pipeline()
         rec = pipe.step6_recommend(n=1)[0]
         pipe.step7_writeback(rec["id"])
@@ -237,14 +238,23 @@ class TestRegistrySingleSchema(unittest.TestCase):
         rows = store.where("model_registry")
         self.assertEqual(len(rows), 2)
         for r in rows:
-            for key in ("model_version", "model_type", "model_stage",
-                        "artifact_uri", "artifact_checksum",
-                        "feature_fingerprint", "dataset_snapshot_id",
-                        "gate_report", "metrics_json"):
+            for key in ("model_type", "version", "stage", "artifact_ref",
+                        "feature_set_id", "dataset_snapshot_id",
+                        "metrics_json"):
                 self.assertIn(key, r)
-            for legacy in ("version", "status", "metrics"):
+            for legacy in ("model_version", "model_stage", "artifact_uri",
+                           "artifact_checksum", "feature_fingerprint",
+                           "gate_report", "status"):
                 self.assertNotIn(legacy, r)
-            self.assertEqual(r["model_stage"], "registered")
+            self.assertEqual(r["stage"], "registered")
+            self.assertEqual(r["artifact_ref"],
+                             f"db://model_artifact/{r['version']}")
+        # 训练侧落工件：每个注册版本一工件（双指标同 payload），append-only
+        arts = store.where("model_artifact")
+        self.assertEqual(len(arts), 2)
+        for a in arts:
+            self.assertEqual(set(a["payload"]["metrics"]),
+                             {"tg_like", "lap_shear_like"})
 
 
 class TestStep9ClosedLoop(unittest.TestCase):

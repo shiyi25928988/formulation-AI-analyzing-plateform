@@ -77,7 +77,7 @@ class TestHappyPath(unittest.TestCase):
         lp = gen1()
         res = lp.promote()
         self.assertTrue(res["promoted"], res["gate_report"]["results"])
-        self.assertEqual(lp.lc.require("M-v2.0.0")["model_stage"], "production")
+        self.assertEqual(lp.lc.require("M-v2.0.0")["stage"], "production")
         types = [e["type"] for e in lp.pipe.store.where("audit_event")]
         for t in ("ModelRegistered", "ModelShadowStarted",
                   "ModelCanaryStarted", "ModelPromoted"):
@@ -103,11 +103,11 @@ class TestGateFailureKeepsRouting(unittest.TestCase):
         """门禁失败=不入册：G0 指纹被篡改 → ModelGateFailed，路由不受影响。"""
         p1 = gen1()
         p1.promote()
-        # 代际二：篡改注册表指纹 → G0 失败
+        # 代际二：篡改注册表定义哈希 → G0 失败（真 DDL 列 definition_hash）
         pipe2 = make_pipe()
         row = pipe2.store.where("feature_set",
                                 version=pipe2.feature_set_version)[0]
-        row["fingerprint"] = "sha256:tampered"
+        row["definition_hash"] = "sha256:tampered"
         lp2 = LifecyclePipeline(pipe2, baseline_rmse=p1.latest_production_rmse(),
                                 prev_pipe=p1.pipe)
         res = lp2.train_and_register(model_version="M-v4.0.0")
@@ -135,17 +135,34 @@ class TestShadowStage(unittest.TestCase):
         lp.shadow_serve([r["x"] for r in lp.pipe.eval_rows])   # 远低于 30
         with self.assertRaises(OrchestrationError):
             lp.start_canary()
-        self.assertEqual(lp.lc.require("M-v2.0.0")["model_stage"], "shadow")
+        self.assertEqual(lp.lc.require("M-v2.0.0")["stage"], "shadow")
 
     def test_t1_checksum_tamper_blocks_shadow(self):
-        """T1 守卫①：注册行校验和被篡改 → 拒绝进影子，状态保持。"""
+        """T1 守卫①（R3.11 真校验）：工件 checksum 被篡改 → load_artifact
+        复算不匹配拒载 → 拒绝进影子，状态保持。"""
         lp = LifecyclePipeline(make_pipe())
         lp.train_and_register(model_version="M-v2.0.0")
-        row = lp.lc.require("M-v2.0.0")
-        row["artifact_checksum"] = "sha256:" + "f" * 64
+        art = lp.pipe.store.where("model_artifact",
+                                  model_version="M-v2.0.0")[0]
+        art["checksum"] = "0" * 64          # 静默损坏模拟（内存行直改）
         with self.assertRaises(Exception):
             lp.start_shadow()
-        self.assertEqual(lp.lc.require("M-v2.0.0")["model_stage"], "registered")
+        self.assertEqual(lp.lc.require("M-v2.0.0")["stage"], "registered")
+
+    def test_registered_artifact_loadable_by_registry_surrogate(self):
+        """R3.11 闭环：训练侧落工件 → active_learning RegistrySurrogate
+        可按真 DDL 口径（version/stage/artifact_ref）加载并逐位复现预测。"""
+        from active_learning.surrogate import RegistrySurrogate
+        lp = LifecyclePipeline(make_pipe())
+        lp.train_and_register(model_version="M-v2.0.0")
+        surrogate = RegistrySurrogate(lp.pipe.store, "M-v2.0.0", "tg_like")
+        pipe_model = lp.pipe.model["tg_like"]
+        for x in lp.pipe.eval_rows:
+            fx = lp.pipe._feat(x["x"])
+            self.assertEqual(surrogate.predict(fx),
+                             pipe_model.predict(fx))
+            self.assertEqual(surrogate.predict_std(fx),
+                             pipe_model.predict_std(fx))
 
 
 class TestCanaryStage(unittest.TestCase):
@@ -175,7 +192,7 @@ class TestCanaryStage(unittest.TestCase):
             lp2.shadow_serve(probes)
         with self.assertRaises(Exception):
             lp2.start_canary()
-        self.assertEqual(lp2.lc.require("M-v4.0.0")["model_stage"], "shadow")
+        self.assertEqual(lp2.lc.require("M-v4.0.0")["stage"], "shadow")
 
     def test_canary_ladder_enforced(self):
         """灰度比例只允许阶梯值（5/25/100），越阶梯即拒绝。"""
@@ -202,7 +219,7 @@ class TestPromoteAndRollback(unittest.TestCase):
         res = lp.promote()
         self.assertFalse(res["promoted"])
         self.assertEqual(res["gate_report"].failed_rule, "C1")
-        self.assertEqual(lp.lc.require("M-v2.0.0")["model_stage"], "canary")
+        self.assertEqual(lp.lc.require("M-v2.0.0")["stage"], "canary")
         types = [e["type"] for e in lp.pipe.store.where("audit_event")]
         self.assertIn("CanaryRun", types)
 
@@ -222,8 +239,8 @@ class TestPromoteAndRollback(unittest.TestCase):
         self.assertTrue(res["promoted"], res["gate_report"]["results"])
         self.assertEqual(len(lp2.route()), 2)
         peer = lp2.rollback(trigger="drift-auto")
-        self.assertEqual(peer["model_version"], "M-v2.0.0")
-        self.assertEqual(lp2.lc.require("M-v4.0.0")["model_stage"], "deprecated")
+        self.assertEqual(peer["version"], "M-v2.0.0")
+        self.assertEqual(lp2.lc.require("M-v4.0.0")["stage"], "deprecated")
         self.assertEqual(len(lp2.route()), 1)
         types = [e["type"] for e in lp2.pipe.store.where("audit_event")]
         self.assertIn("ModelRolledBack", types)

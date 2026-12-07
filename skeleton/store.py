@@ -47,6 +47,7 @@ ALLOWED_TRANSITIONS = {
 APPEND_ONLY_TABLES = {
     "formula_version", "audit_event",           # DDL 触发器强制
     "prediction_log", "dataset_snapshot",       # 架构 §3.5 语义
+    "model_artifact",                           # 005：工件版本不可变（R3.11 镜像）
 }
 
 INTERVAL_LEVELS = ("0.50", "0.70", "0.90")      # §5.2 三档，仅此三档

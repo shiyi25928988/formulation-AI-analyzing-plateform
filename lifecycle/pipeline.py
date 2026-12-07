@@ -7,16 +7,22 @@
 
     SkeletonPipeline（训练/预测，B03+B07）
         → gates.run_register_gate（G0–G5 短路求值）
-        → ModelLifecycleStore.register（T0：全过才入册，失败=不入册）
-        → to_shadow（T1：artifact + 指纹守卫；影子观察量 ≥ 最低量才可推进）
+        → ModelLifecycleStore.register（T0：全过才入册+落工件，失败=不入册）
+        → to_shadow（T1：artifact checksum 复算 + 特征定义哈希守卫；
+          影子观察量 ≥ 最低量才可推进）
         → to_canary（T2：影子对拍分布稳定；灰度阶梯 5%→25%→100%）
         → gates.run_canary_gate（C1–C3；C1 单一来源 = B06 run_canary）
         → to_production（T3）→ rollback（路由回切，B09 §2.4）
 
+**R3.11 训练侧落工件**：训练产物（TreeEnsemble，与回放逐位等价）经
+``save_artifact`` 落 model_artifact（005 append-only），注册行
+``artifact_ref = db://model_artifact/<version>``——与 active_learning
+的 RegistrySurrogate 加载口径一致，训练侧与推理侧自此同一条工件链路。
+T1 守卫①由「指标指纹替身」升级为 **load_artifact checksum 复算**（真校验）；
+守卫②为特征定义哈希与 G0 记录一致（feature_set.definition_hash）。
+
 **骨架替身口径（如实记录，生产替换、接口不变）**：
 
-- artifact 校验和 = 模型评估指纹（版本 + RMSE + 特征指纹 + 快照）的
-  sha256，非真实模型字节流哈希（生产：MinIO artifact 下载后哈希比对）；
 - 影子观察量 = ``prediction_log`` 中该版本已记录预测条数
   （生产：影子路由器按最低观察量/回写轮数节拍推进，§17.3）；
 - 灰度流量 = 比例参数 + 判定函数（``CANARY_LADDER`` 5%→25%→100%），
@@ -26,8 +32,6 @@
 """
 from __future__ import annotations
 
-import hashlib
-import json
 import sys
 import os
 
@@ -35,8 +39,11 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from skeleton.store import SkeletonStore                 # noqa: E402  (类型标注)
 from skeleton.pipeline import METRICS                   # noqa: E402
-from lifecycle.store import (                          # noqa: E402
-    ModelLifecycleStore, artifact_fingerprint,
+from active_learning.surrogate import (                 # noqa: E402
+    ARTIFACT_REF_PREFIX, ArtifactError, load_artifact,
+)
+from lifecycle.store import (                           # noqa: E402
+    ModelLifecycleStore,
 )
 from lifecycle.gates import (                           # noqa: E402
     GateResult, median_shift_sigma, run_canary_gate, run_register_gate,
@@ -51,6 +58,33 @@ SOURCE = "model-lifecycle-svc"
 
 class OrchestrationError(Exception):
     """编排层守卫违规（观察量不足、阶段错位等）。状态未被变更。"""
+
+
+def artifact_payload_from(pipe) -> dict:
+    """训练产物 → 工件 payload（R3.11 单一来源，骨架与编排器共用）。
+
+    ``metrics`` 按指标代码逐个 TreeEnsemble 序列化——RegistrySurrogate
+    加载口径即 ``payload["metrics"][metric]``；provenance（特征集版本 +
+    快照）随工件冻结，加载侧不容猜测（ADR-04）。
+    """
+    return {"metrics": {code: ens.to_artifact()
+                        for code, ens in pipe.model.items()},
+            "feature_set_version": pipe.feature_set_version,
+            "dataset_snapshot_id": pipe.snapshot_id}
+
+
+def feature_set_id_of(store, feature_set_version: str | None) -> str:
+    """feature_set_version → feature_set 行 id（真 DDL uuid FK 口径）。
+
+    G0 已核对特征集存在且指纹一致；此处缺失即 MappingError 级失败——
+    provenance 三元组不容猜测，缺 FK 目标就不该入册。
+    """
+    rows = store.where("feature_set", version=feature_set_version)
+    if not rows:
+        raise ValueError(
+            f"feature_set/{feature_set_version!r} 不存在——"
+            "model_registry.feature_set_id 缺 FK 目标，拒绝入册")
+    return rows[0]["id"]
 
 
 class LifecyclePipeline:
@@ -76,7 +110,7 @@ class LifecyclePipeline:
     # ------------------------------------------------------------- T0 训练+门禁+注册
 
     def train_and_register(self, *, model_version: str | None = None) -> dict:
-        """G0–G5 门禁 → T0 注册（全过才入册，失败=不入册）。
+        """G0–G5 门禁 → T0 注册（全过才入册+落工件，失败=不入册）。
 
         返回 ``{"registered": bool, "gate_report": GateResult,
         "model_version": str}``；失败时旧版本继续服务（§5.5）。
@@ -87,22 +121,20 @@ class LifecyclePipeline:
         version = model_version or self._next_version()
         report = run_register_gate(self.pipe, prev_rmse=self.baseline_rmse,
                                    caliber=self.caliber)
-        # T0 统一走状态机：全过→入册+ModelRegistered；任一失败→
-        # 不入册+ModelGateFailed 留痕（§5.5），旧版本继续服务
+        # T0 统一走状态机：全过→落工件+入册+ModelRegistered；任一失败→
+        # 不入册不落工件+ModelGateFailed 留痕（§5.5），旧版本继续服务
         m = report["metrics"]
         row = self.lc.register(
             model_version=version, model_type=self.model_type,
-            artifact_uri=f"minio://artifacts/{version}.pkl",
-            artifact_checksum=self._artifact_fingerprint(version, m),
+            artifact_payload=artifact_payload_from(self.pipe),
             feature_set_version=m.get("feature_set_version"),
-            feature_fingerprint=m.get("feature_fingerprint"),
+            feature_set_id=feature_set_id_of(
+                self.pipe.store, m.get("feature_set_version")),
             dataset_snapshot_id=m.get("dataset_snapshot_id"),
             gate_report={k: report[k]
-                         for k in ("passed", "checked_rules", "results")})
+                         for k in ("passed", "checked_rules", "results")},
+            metrics=m)
         if row is not None:
-            # 门禁指标落 metrics_json（artifact 复算 + 模型卡来源）
-            self.pipe.store.update("model_registry", row["id"],
-                                   {"metrics_json": {"gate": m}})
             # 服务身份切到生命周期版本号（provenance / prediction_log 可反查）
             self.pipe.model_version = version
             self.version = version
@@ -112,16 +144,29 @@ class LifecyclePipeline:
     # ------------------------------------------------------------- T1 影子
 
     def start_shadow(self) -> dict:
-        """T1：registered → shadow。守卫：artifact 校验和通过、特征指纹
-        与 G0 记录一致（B09 §2.3）——两项均由本层计算后传入状态机。"""
+        """T1：registered → shadow。守卫（B09 §2.3）：
+
+        ① artifact 校验和通过——``load_artifact`` 复算 checksum（R3.11
+        真校验，替代原指标指纹替身），且注册行 artifact_ref 指向本表；
+        ② 特征定义哈希与 G0 记录一致（feature_set.definition_hash 对比
+        B07 工厂当前指纹）。
+        """
         self._require_stage("registered")
         row = self.lc.require(self.version)
-        # T1 守卫①：校验和复算（生产：MinIO 字节流哈希；替身：指标指纹）
-        artifact_ok = self._recompute_checksum() == row["artifact_checksum"]
-        # T1 守卫②：特征指纹与 G0 记录一致（B07 工厂当前指纹）
-        fingerprint_matches = (self.pipe.feature_factory is not None
-                               and self.pipe.feature_factory.fingerprint()
-                               == row["feature_fingerprint"])
+        # T1 守卫①：工件可加载且 checksum 复算通过（防静默损坏）
+        try:
+            _, checksum = load_artifact(self.pipe.store, self.version)
+            artifact_ok = (row["artifact_ref"]
+                           == ARTIFACT_REF_PREFIX + self.version)
+        except ArtifactError:
+            artifact_ok = False
+        # T1 守卫②：特征定义哈希与 G0 记录一致（B07 工厂当前指纹）
+        fs_rows = self.pipe.store.where("feature_set",
+                                        id=row["feature_set_id"])
+        fingerprint_matches = bool(fs_rows) \
+            and self.pipe.feature_factory is not None \
+            and self.pipe.feature_factory.fingerprint() \
+            == fs_rows[0]["definition_hash"]
         return self.lc.to_shadow(self.version, artifact_ok=artifact_ok,
                                  fingerprint_matches=fingerprint_matches)
 
@@ -228,9 +273,9 @@ class LifecyclePipeline:
             raise OrchestrationError("candidate not registered yet "
                                      "(run train_and_register first)")
         row = self.lc.require(self.version)
-        if row["model_stage"] != stage:
+        if row["stage"] != stage:
             raise OrchestrationError(
-                f"{self.version} at {row['model_stage']}, expected {stage}")
+                f"{self.version} at {row['stage']}, expected {stage}")
 
     def _next_version(self) -> str:
         """契约 ModelVersion pattern：``M-v<major>.<minor>.<patch>``。
@@ -239,15 +284,5 @@ class LifecyclePipeline:
         R3.3 起不再用 MV-xxx 前缀——契约 pattern 只接受 semver。
         """
         reg = self.pipe.store.where("model_registry")
-        n = sum(1 for r in reg if "model_version" in r)
+        n = sum(1 for r in reg if "version" in r)
         return f"M-v{n + 1}.0.0"
-
-    def _recompute_checksum(self) -> str:
-        row = self.lc.require(self.version)
-        m = row.get("metrics_json", {}).get("gate", {})
-        return self._artifact_fingerprint(self.version, m)
-
-    @staticmethod
-    def _artifact_fingerprint(version: str, metrics: dict) -> str:
-        """artifact 校验和替身（生产：MinIO 字节流 sha256）；委托单一来源。"""
-        return artifact_fingerprint(version, metrics)

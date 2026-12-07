@@ -37,7 +37,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from skeleton.store import SkeletonStore               # noqa: E402  (类型标注)
 from skeleton.pipeline import METRICS                  # noqa: E402
 from tests.replay import synthetic as world            # noqa: E402
-from tests.replay.surrogate import BaggedEnsemble      # noqa: E402
+from active_learning.surrogate import TreeEnsemble     # noqa: E402  生产实现
 from canary.assertions import run_assertions           # noqa: E402  G5 单一来源
 from canary.runner import run_canary                   # noqa: E402  C1 单一来源
 
@@ -124,7 +124,8 @@ def run_register_gate(pipe, *, prev_rmse: dict | None = None,
                                version=pipe.feature_set_version)
     snap_rows = pipe.store.where("dataset_snapshot",
                                  id=pipe.snapshot_id)
-    fp_reg = fs_rows[0].get("fingerprint") if fs_rows else None
+    # feature_set 行真 DDL 口径：定义哈希列 definition_hash（001 §9）
+    fp_reg = fs_rows[0].get("definition_hash") if fs_rows else None
     fp_cur = (pipe.feature_factory.fingerprint()
               if pipe.feature_factory is not None else None)
     g0_ok = (bool(fs_rows) and bool(snap_rows)
@@ -145,7 +146,8 @@ def run_register_gate(pipe, *, prev_rmse: dict | None = None,
     code = "tg_like"
     y = [r["measured"][code] for r in train_rows]
     X = [pipe._feat(r["x"]) for r in train_rows]
-    repro = BaggedEnsemble(n_trees=25, seed=pipe.seed)
+    # 生产 surrogate 实现（R3.11）：训练实现即被复现实现，不再借回放替身
+    repro = TreeEnsemble(n_trees=25, seed=pipe.seed)
     repro.fit(X, y)
     n = len(pipe.eval_rows or [])
     if n == 0:

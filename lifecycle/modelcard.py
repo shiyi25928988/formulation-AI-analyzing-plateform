@@ -49,7 +49,8 @@ DATA_REDLINE_STATEMENT = ("真实配方 / 实测数据 / 模型权重不入仓�
 LIMITATION_CANDIDATES = (
     "greedy 策略基线未过回放门禁（B02 如实记录，未修饰）",
     "双版本对照/影子对拍为中位偏差替身，生产替换 KS 检验（B09 §3.3）",
-    "artifact 校验和为指标指纹替身，生产为 MinIO 字节流哈希",
+    "工件落 model_artifact 表（db:// 协议，MinIO 未接）；生产外移对象存储，"
+    "artifact_ref 协议层替换接口不变（R3.11）",
     "金丝雀容差 4.5σ 与模型族绑定（SEED=11 标定），换族须重新标定",
 )
 
@@ -89,7 +90,12 @@ def render_model_card(lp, *, version: str | None = None,
     row = lp.lc.require(version)
     store = lp.pipe.store
     mj = row.get("metrics_json") or {}
-    gate = row.get("gate_report") or {}
+    # 真 DDL 口径（R3.11）：门禁报告在 metrics_json.gate_report（001 无
+    # gate_report 列）；指纹经 gate metrics 反查（feature_set 行只存定义哈希）
+    gate = mj.get("gate_report") or {}
+    gm = mj.get("gate", {})
+    art_rows = store.where("model_artifact", model_version=version)
+    artifact_checksum = art_rows[0]["checksum"] if art_rows else "n/a"
     f = _Fields()
 
     # ---- §1 标识与三元组 ---------------------------------------------------
@@ -165,8 +171,8 @@ def render_model_card(lp, *, version: str | None = None,
     markdown = f"""# 模型卡：{row['model_type']} · {version}
 
 ## 1. 标识与三元组
-- 模型版本：{version}（artifact：{row['artifact_uri']}，校验和 {row['artifact_checksum']}）
-- 特征集：{row['feature_set_version']}（指纹 {row['feature_fingerprint']}，B07 注册）
+- 模型版本：{version}（artifact：{row['artifact_ref']}，校验和 {artifact_checksum}）
+- 特征集：{gm.get('feature_set_version', 'n/a')}（定义哈希 {gm.get('feature_fingerprint', 'n/a')}，B07 注册）
 - 数据快照：{row['dataset_snapshot_id']}（label={snap.get('label', 'n/a')}，n_rows={snap.get('n_rows', 'n/a')}，冻结时间 {snap.get('created_at', 'n/a')}）
 - 训练环境：seed={seed}，随机性声明：{repro_note}
 

@@ -19,8 +19,8 @@ python skeleton/test_skeleton.py -v  # 25 项十步验收断言
 |---|---|---|---|
 | 1 | 脱敏配方 CSV → 导入 + 阻断级 QC | `step1_import`（已接 B05 `ingest/` 正式引擎：规则集判定 + 三路处置 + 失败样本库 + QC 报告；快照冻结规则版本；`qc_check_row` 仅保留兼容签名） | §7.1 / B05 |
 | 2 | 版本化快照 + 单位归一 | `step2_snapshot`（快照 append-only，归一声明入元数据） | §3.5 |
-| 3 | 特征工厂固定 feature_set_version | `step3_feature_set`（清单+归一参数的稳定哈希，可复现） | §5.1 / ADR-04 |
-| 4 | 双指标训练 + conformal 校准 | `step4_train`（tg_like + lap_shear_like；split-conformal 三档 0.50/0.70/0.90；训练后走 G0–G5 门禁 + T0 注册） | §5.2 / §5.5 |
+| 3 | 特征工厂固定 feature_set_version | `step3_feature_set`（清单+归一参数的稳定哈希，可复现；feature_set 行真 DDL 列口径 `definition_hash`/`generator_version`，R3.11） | §5.1 / ADR-04 |
+| 4 | 双指标训练 + conformal 校准 | `step4_train`（tg_like + lap_shear_like；split-conformal 三档 0.50/0.70/0.90；训练后走 G0–G5 门禁 + T0 注册；**R3.11 训练实现 = TreeEnsemble 生产 surrogate**，训练产物随注册落 model_artifact 工件） | §5.2 / §5.5 |
 | 5 | 单点预测：数值+区间+溯源+OOD | `step5_predict`（provenance 三元组必返；advisory 标记不直接采纳；severe 拒答无数值；预测落 append-only 日志） | §4.3 |
 | 6 | 约束过滤下的批次推荐 | `step6_recommend`（可行性+原材料可得+未做过过滤；不确定性采样；推荐带 provenance） | §5.4 |
 | 7 | 录入实验结果 → QC → 新快照 | `step7_writeback`（九态状态机逐态迁移；QC 不过→REJECTED 进失败样本库，原因留档不回退） | §6.1 |
@@ -30,7 +30,7 @@ python skeleton/test_skeleton.py -v  # 25 项十步验收断言
 
 ## 镜像的不变量（store.py ↔ 001_init_schema.sql）
 
-1. **追加写**：`formula_version` / `audit_event`（DDL 触发器）+ `prediction_log` / `dataset_snapshot`（§3.5 语义）——UPDATE/DELETE 直接拒绝
+1. **追加写**：`formula_version` / `audit_event`（DDL 触发器）+ `prediction_log` / `dataset_snapshot`（§3.5 语义）+ `model_artifact`（005 触发器，R3.11 镜像）——UPDATE/DELETE 直接拒绝
 2. **状态机白名单**：`app.experiment_transition_guard` 逐条镜像；起始必须 RECOMMENDED
 3. **审计哈希链**：逐条 sha256 链接，篡改必被发现（静默失败第三层防护的替身）
 4. **事件信封**：至少一次 + 幂等（`event_id` 去重），事件名与 §16.4 目录一致
@@ -50,4 +50,7 @@ python skeleton/test_skeleton.py -v  # 25 项十步验收断言
 > `model_registry` 行统一由 `ModelLifecycleStore.register` 建立，骨架简化行与生命周期行
 > 的双 schema 已消除。G1 可复现性按**本次实际训练行**复现——增量重训的训练集与首轮
 > `_split` 不同，沿用 `_split` 会把「数据变了」误判为「不可复现」（实测 8.19% ≥ 1%）。
-> 仍属替身的部分见 `lifecycle/pipeline.py` docstring（artifact 校验和、影子观察量、灰度分流）。
+> **R3.11**：注册行真 DDL 列口径（version/stage/artifact_ref…）+ T0 注册即落工件
+> （`save_artifact`，门禁失败不落工件）；训练实现为 TreeEnsemble 生产 surrogate
+> （与回放逐位等价），训练产物可被 active_learning `RegistrySurrogate` 加载。
+> 仍属替身的部分见 `lifecycle/pipeline.py` docstring（影子观察量、灰度分流）。

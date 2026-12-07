@@ -35,39 +35,73 @@ GATE_FAIL = {
 }
 
 
+def _artifact_payload() -> dict:
+    """最小可加载工件（TreeEnsemble 真训练，三棵树；非占位 dict）。"""
+    from active_learning.surrogate import TreeEnsemble
+    X = [[float(i % 5), float(i % 3)] for i in range(12)]
+    Y = [0.5 * x[0] + 0.1 * x[1] for x in X]
+    return {"metrics": {"tg_like": TreeEnsemble(n_trees=3, seed=1)
+                        .fit(X, Y).to_artifact()},
+            "feature_set_version": "FS-v1.0",
+            "dataset_snapshot_id": "SNP-20261124-aaaaaaaa"}
+
+
 def fresh() -> tuple[SkeletonStore, ModelLifecycleStore]:
     s = SkeletonStore()
     return s, ModelLifecycleStore(s)
 
 
 def register_ok(lc: ModelLifecycleStore, version="M-v1.0.0",
-                mtype="lgbm-reg", **kw) -> dict:
+                mtype="lgbm-reg", **kw) -> dict | None:
+    """T0 夹具（R3.11 真工件 + 真 DDL 列口径签名）。"""
     kw.setdefault("gate_report", dict(GATE_PASS))
-    row = lc.register(model_version=version, model_type=mtype,
-                      artifact_uri=f"minio://artifacts/{version}.pkl",
-                      artifact_checksum="sha256:" + "a" * 64,
-                      feature_set_version="FS-v1.0",
-                      feature_fingerprint="sha256:d1a2b3f2766f12d6",
-                      dataset_snapshot_id="SNP-20261124-aaaaaaaa",
-                      **kw)
-    return row
+    kw.setdefault("metrics", {"feature_set_version": "FS-v1.0"})
+    return lc.register(model_version=version, model_type=mtype,
+                       artifact_payload=kw.pop("artifact_payload",
+                                               _artifact_payload()),
+                       feature_set_version=kw.pop("feature_set_version",
+                                                  "FS-v1.0"),
+                       feature_set_id=kw.pop("feature_set_id", "FS-ROW-1"),
+                       dataset_snapshot_id="SNP-20261124-aaaaaaaa",
+                       **kw)
 
 
 class TestT0Register(unittest.TestCase):
-    def test_gate_pass_registers_and_emits(self):
+    def test_gate_pass_registers_emits_and_lands_artifact(self):
+        """T0（R3.11）：入册 + 落工件 + artifact_ref 指向 model_artifact。"""
         s, lc = fresh()
         row = register_ok(lc)
-        self.assertEqual(row["model_stage"], "registered")
+        self.assertEqual(row["stage"], "registered")
+        self.assertEqual(row["artifact_ref"],
+                         "db://model_artifact/M-v1.0.0")
         types = [e["type"] for e in s.where("audit_event")]
         self.assertIn("ModelRegistered", types)
         self.assertNotIn("ModelGateFailed", types)
+        # 工件已落表且 checksum 可复算（load_artifact 真校验）
+        from active_learning.surrogate import load_artifact
+        art = s.where("model_artifact", model_version="M-v1.0.0")
+        self.assertEqual(len(art), 1)
+        payload, checksum = load_artifact(s, "M-v1.0.0")
+        self.assertEqual(checksum, art[0]["checksum"])
+        self.assertIn("tg_like", payload["metrics"])
 
-    def test_gate_failure_does_not_register(self):
-        """裁定：门禁失败=不入册，ModelGateFailed 留痕（§5.5 / B09 §2.1）。"""
+    def test_registry_row_matches_real_ddl_columns(self):
+        """保留项 5 机械钉住：注册行列名 ⊆ datahub.mapping 真 DDL 规格
+        （同一行 dict 可直通 pg_store 写真库，无双口径）。"""
+        from datahub.mapping import TABLE_SPECS
+        _, lc = fresh()
+        row = register_ok(lc)
+        allowed = set(TABLE_SPECS["model_registry"].columns)
+        self.assertLessEqual(set(row), allowed)
+
+    def test_gate_failure_does_not_register_or_land_artifact(self):
+        """裁定：门禁失败=不入册**不落工件**（§5.5 / B09 §2.1）——
+        append-only 表不允许为失败候选留下孤儿工件。"""
         s, lc = fresh()
         row = register_ok(lc, gate_report=dict(GATE_FAIL))
         self.assertIsNone(row)
         self.assertIsNone(lc.get_by_version("M-v1.0.0"))
+        self.assertEqual(s.where("model_artifact"), [])
         types = [e["type"] for e in s.where("audit_event")]
         self.assertIn("ModelGateFailed", types)
         self.assertNotIn("ModelRegistered", types)
@@ -125,9 +159,9 @@ class TestTransitions(unittest.TestCase):
         lc.to_production("M-v1.0.0", canary_pass=True,
                          online_within_thresholds=True,
                          checked_rules=["C1", "C2", "C3"])
-        self.assertEqual(lc.require("M-v1.0.0")["model_stage"], "production")
+        self.assertEqual(lc.require("M-v1.0.0")["stage"], "production")
         lc.deprecate("M-v1.0.0", reason="manual-retire", approver="高见远")
-        self.assertEqual(lc.require("M-v1.0.0")["model_stage"], "deprecated")
+        self.assertEqual(lc.require("M-v1.0.0")["stage"], "deprecated")
         types = [e["type"] for e in s.where("audit_event")]
         for t in ("ModelRegistered", "ModelShadowStarted",
                   "ModelCanaryStarted", "ModelPromoted", "ModelDeprecated"):
@@ -166,7 +200,7 @@ class TestTransitions(unittest.TestCase):
             lc.to_production("M-v1.0.0", canary_pass=False,
                              online_within_thresholds=True,
                              checked_rules=["C1"])
-        self.assertEqual(lc.require("M-v1.0.0")["model_stage"], "canary")
+        self.assertEqual(lc.require("M-v1.0.0")["stage"], "canary")
 
     def test_manual_retire_requires_approver(self):
         _, lc = fresh()
@@ -209,9 +243,9 @@ class TestRolloutAndRollback(unittest.TestCase):
                          online_within_thresholds=True,
                          checked_rules=["C1", "C2", "C3"])
         peer = lc.rollback("M-v2.0.0", trigger="drift-auto")
-        self.assertEqual(peer["model_version"], "M-v1.0.0")
-        self.assertEqual(peer["model_stage"], "production")
-        self.assertEqual(lc.require("M-v2.0.0")["model_stage"], "deprecated")
+        self.assertEqual(peer["version"], "M-v1.0.0")
+        self.assertEqual(peer["stage"], "production")
+        self.assertEqual(lc.require("M-v2.0.0")["stage"], "deprecated")
         types = [e["type"] for e in s.where("audit_event")]
         self.assertIn("ModelRolledBack", types)
         ev = [e for e in s.where("audit_event")

@@ -43,10 +43,10 @@ class TestRegisterGate(unittest.TestCase):
     def test_short_circuit_on_g0_mismatch(self):
         """G0 失败即停：后续全 SKIPPED，不可复现一切免谈。"""
         pipe = make_pipe()
-        # 篡改注册表指纹 → G0 指纹不一致
+        # 篡改注册表定义哈希 → G0 指纹不一致（真 DDL 列 definition_hash）
         row = pipe.store.where("feature_set",
                                version=pipe.feature_set_version)[0]
-        row["fingerprint"] = "sha256:tampered"
+        row["definition_hash"] = "sha256:tampered"
         rep = run_register_gate(pipe)
         self.assertFalse(rep["passed"])
         self.assertEqual(rep.failed_rule, "G0")
@@ -136,27 +136,30 @@ class TestCanaryGate(unittest.TestCase):
 
 class TestGateStoreIntegration(unittest.TestCase):
     def test_gate_report_feeds_lifecycle_register(self):
-        """端到端：gates 报告 → lifecycle.register 入册（T0 全链路）。"""
+        """端到端：gates 报告 → lifecycle.register 入册+落工件（T0 全链路）。"""
         from lifecycle.store import ModelLifecycleStore
         pipe = make_pipe()
         rep = run_register_gate(pipe)
         s = ModelLifecycleStore(pipe.store)
         row = s.register(
             model_version="M-v9.9.9", model_type="lgbm-reg",
-            artifact_uri="minio://artifacts/M-v9.9.9.pkl",
-            artifact_checksum="sha256:" + "b" * 64,
+            artifact_payload={"metrics": {}, "feature_set_version":
+                              rep["metrics"]["feature_set_version"]},
             feature_set_version=rep["metrics"]["feature_set_version"],
-            feature_fingerprint=rep["metrics"]["feature_fingerprint"],
+            feature_set_id=pipe.store.where(
+                "feature_set",
+                version=rep["metrics"]["feature_set_version"])[0]["id"],
             dataset_snapshot_id=rep["metrics"]["dataset_snapshot_id"],
             gate_report={k: rep[k] for k in
-                         ("passed", "checked_rules", "results")})
+                         ("passed", "checked_rules", "results")},
+            metrics=dict(rep["metrics"]))
         self.assertIsNotNone(row)
-        self.assertEqual(row["model_stage"], "registered")
+        self.assertEqual(row["stage"], "registered")
         types = [e["type"] for e in pipe.store.where("audit_event")]
         self.assertIn("ModelRegistered", types)
-        # 注册行 metrics_json 承载门禁指标（模型卡来源）
+        # 注册行 metrics_json 承载门禁指标与报告（模型卡来源，§5.5）
         reg = s.get_by_version("M-v9.9.9")
-        self.assertEqual(reg["gate_report"]["passed"], True)
+        self.assertEqual(reg["metrics_json"]["gate_report"]["passed"], True)
 
 
 if __name__ == "__main__":

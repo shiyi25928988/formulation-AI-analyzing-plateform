@@ -82,7 +82,7 @@ class TestModelCard(unittest.TestCase):
         md2 = render_model_card(res, version="M-v4.0.0")["markdown"]
         self.assertIn("drift-auto", md2)
         self.assertIn("M-v2.0.0", md2)
-        self.assertEqual(peer["model_version"], "M-v2.0.0")
+        self.assertEqual(peer["version"], "M-v2.0.0")
 
     def test_render_is_read_only(self):
         """渲染只读：不写任何表与审计事件（§5 契约 GET 语义）。"""

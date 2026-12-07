@@ -148,9 +148,12 @@ TABLE_SPECS: dict[str, TableSpec] = {
         jsonb=frozenset({"payload"}),
         append_only=True,       # 005：工件版本不可变，DDL 触发器兜底
     ),
-    # ---- 读侧登记（R3.10：RegistrySurrogate / DbPoolReader 用）----
-    # 真实 DDL 列口径（001 §9）；lifecycle/skeleton 的注册写入仍走各自
-    # 内存替身列名（保留项 5），登记在此不影响它们。
+    # ---- model_registry（R3.10 读侧 + R3.11 写侧，均真 DDL 口径）----
+    # lifecycle 注册行（version/stage/artifact_ref/feature_set_id/
+    # dataset_snapshot_id/metrics_json）已对齐本规格——保留项 5 收口；
+    # 由 lifecycle/test_lifecycle 的「列名 ⊆ 规格」断言机械钉住。
+    # 说明：真库中 feature_set_id/dataset_snapshot_id 为 uuid FK，内存
+    # 行为各自存储的主键形态，列名口径一致（uuid 落库属 pg 写入接线）。
     "model_registry": TableSpec(
         columns=("id", "tenant_id", "model_type", "version", "feature_set_id",
                  "dataset_snapshot_id", "metrics_json", "stage",
