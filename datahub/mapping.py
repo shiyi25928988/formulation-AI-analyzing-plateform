@@ -97,6 +97,15 @@ TABLE_SPECS: dict[str, TableSpec] = {
         jsonb=frozenset({"scope_json", "params_json"}),
         defaults={"scope_json": ["*", "*"], "params_json": {}, "enabled": True},
     ),
+    # ---- 血缘（001 lineage_edge，R3.6 §7.3）----
+    # id/created_at 由 DDL DEFAULT 供给；去重在 lineage._insert_edge 应用层做
+    # （001 无唯一约束，见 datahub/README 替身清单）。
+    "lineage_edge": TableSpec(
+        columns=("id", "tenant_id", "src_type", "src_id",
+                 "dst_type", "dst_id", "relation"),
+        required=("src_type", "src_id", "dst_type", "dst_id", "relation"),
+        append_only=True,
+    ),
     # ---- experiment-svc 链路的表（001 + 004，R3.4）----
     # 与 data-hub 共享主数据与事件流（§4.1），故共用同一注册表与 pg_store。
     "experiment": TableSpec(

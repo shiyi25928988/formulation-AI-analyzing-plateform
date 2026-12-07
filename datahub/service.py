@@ -34,6 +34,7 @@ from ingest.importer import DataImporter
 from ingest.rules import RuleSet
 
 from . import events as ev
+from .lineage import LineageWriter
 from .pg_store import PostgresStore, to_jsonable
 from .rule_repo import RuleRepository
 
@@ -100,6 +101,9 @@ class DataHubService:
         self.actor = actor
         self._rule_set = rule_set
         self._idem: dict[tuple, tuple[str, dict]] = {}
+        # §7.3：lineage_edge 写权限归 data-hub；本服务发出的事件就地消费成边，
+        # 冻结时另走 record_snapshot_sources 补录来源（payload 不带行清单）。
+        self.lineage = LineageWriter(store)
 
     # ---- 规则集：表优先，回落内置默认 -------------------------------------
 
@@ -200,10 +204,11 @@ class DataHubService:
                 "unit": proc["unit"],
                 "normalized_value": proc.get("normalized_value"),
             })
-        self.store.emit("data-hub-svc", "FormulaVersionCreated",
-                        {"formula_id": f["id"],
-                         "formula_version_id": fv["id"], "version": 1},
-                        event_id=f"FVC-{batch_id}-{row['id']}")
+        env = self.store.emit("data-hub-svc", "FormulaVersionCreated",
+                              {"formula_id": f["id"],
+                               "formula_version_id": fv["id"], "version": 1},
+                              event_id=f"FVC-{batch_id}-{row['id']}")
+        self.lineage.consume(env)
 
     # ---- POST /snapshots/freeze ------------------------------------------
 
@@ -226,11 +231,13 @@ class DataHubService:
             "row_count": len(rows), "content_hash": content_hash,
             "created_by": self.actor,
         })
-        self.store.emit("data-hub-svc", "DatasetSnapshotFrozen",
-                        {"dataset_snapshot_id": code,
-                         "content_hash": content_hash,
-                         "train_row_count": len(rows)},
-                        event_id=f"SNAP-{code}")
+        env = self.store.emit("data-hub-svc", "DatasetSnapshotFrozen",
+                              {"dataset_snapshot_id": code,
+                               "content_hash": content_hash,
+                               "train_row_count": len(rows)},
+                              event_id=f"SNAP-{code}")
+        self.lineage.consume(env)
+        self.lineage.record_snapshot_sources(code, row_ids)
         return 201, {
             "dataset_snapshot_id": code,
             "content_hash": content_hash,
@@ -370,6 +377,44 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == "/healthz":
             self._send(200, {"status": "ok", "tenant": tenant})
+            return
+        # ---- 血缘只读端点（§7.3 扩展，不在 openapi 三操作内，/healthz 同级）----
+        m = re.fullmatch(r"/lineage/([^/]+)/([^/]+)/trace", self.path.split("?")[0])
+        if m:
+            from urllib.parse import parse_qs, urlparse
+            q = parse_qs(urlparse(self.path).query)
+            direction = (q.get("direction") or ["forward"])[0]
+            depth_raw = (q.get("depth") or ["10"])[0]
+            if direction not in ("forward", "reverse"):
+                self._fail(400, "Validation Error",
+                           "direction 仅支持 forward / reverse")
+                return
+            try:
+                depth = int(depth_raw)
+                if not (1 <= depth <= 50):
+                    raise ValueError
+            except ValueError:
+                self._fail(400, "Validation Error", "depth 需为 1–50 整数")
+                return
+            try:
+                result = self.service.lineage.trace(
+                    m.group(1), m.group(2), direction=direction,
+                    max_depth=depth)
+            except Exception as exc:           # noqa: BLE001
+                self._fail(500, "Internal Error",
+                           f"{type(exc).__name__}: {exc}", kind="internal")
+                return
+            self._send(200, result)
+            return
+        m = re.fullmatch(r"/lineage/audit/([^/]+)", self.path)
+        if m:
+            try:
+                result = self.service.lineage.audit(m.group(1))
+            except Exception as exc:           # noqa: BLE001
+                self._fail(500, "Internal Error",
+                           f"{type(exc).__name__}: {exc}", kind="internal")
+                return
+            self._send(200, result)
             return
         m = re.fullmatch(r"/formulas/([^/]+)/versions", self.path)
         if not m:
