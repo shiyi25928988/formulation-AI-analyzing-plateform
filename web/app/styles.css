@@ -1,0 +1,80 @@
+/* AdheFormAI B08 原型样式：语义变量，浅色为主，红=涨/达标域、绿=降级域
+   仅用于状态徽标（与金融无关，取中性语义色）。 */
+:root {
+  --bg: #f5f6f8; --card: #ffffff; --ink: #1f2430; --muted: #6b7280;
+  --line: #e2e5ea; --accent: #2563eb; --ok: #16a34a; --warn: #d97706;
+  --bad: #dc2626; --radius: 10px;
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.6 "Segoe UI", "Microsoft YaHei", sans-serif;
+       background: var(--bg); color: var(--ink); }
+header { background: var(--card); border-bottom: 1px solid var(--line);
+         padding: 10px 20px; display: flex; align-items: center; gap: 18px;
+         flex-wrap: wrap; }
+h1 { font-size: 18px; margin: 0; }
+.tag { font-size: 11px; color: var(--muted); border: 1px solid var(--line);
+       border-radius: 999px; padding: 1px 8px; vertical-align: middle; }
+nav { display: flex; gap: 6px; }
+.tab { border: 1px solid var(--line); background: var(--bg); color: var(--ink);
+       padding: 6px 14px; border-radius: 999px; cursor: pointer; }
+.tab.active { background: var(--accent); border-color: var(--accent);
+              color: #fff; }
+.health { display: flex; gap: 10px; margin-left: auto; flex-wrap: wrap; }
+.lamp { font-size: 12px; color: var(--muted); }
+.lamp i { display: inline-block; width: 9px; height: 9px; border-radius: 50%;
+          background: var(--muted); margin-right: 4px; }
+.lamp.up i { background: var(--ok); }
+.lamp.down i { background: var(--bad); }
+main { padding: 18px; max-width: 1200px; margin: 0 auto; }
+.page { display: none; }
+.page.active { display: block; }
+.card { background: var(--card); border: 1px solid var(--line);
+        border-radius: var(--radius); padding: 14px 16px; margin-bottom: 14px; }
+.card h2 { font-size: 15px; margin: 0 0 10px; }
+.grid { display: grid; grid-template-columns: 1fr 2fr; gap: 14px; }
+.grid .wide { grid-column: span 1; }
+.grid4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+         gap: 10px; margin-bottom: 10px; }
+label { display: flex; flex-direction: column; gap: 3px; font-size: 12px;
+        color: var(--muted); }
+label.row { flex-direction: row; align-items: center; gap: 6px;
+            color: var(--ink); margin: 4px 0; }
+input, select { padding: 6px 8px; border: 1px solid var(--line);
+                border-radius: 6px; font: inherit; width: 100%; }
+input[type="checkbox"] { width: auto; }
+button { padding: 7px 16px; border: 1px solid var(--line); border-radius: 6px;
+         background: var(--bg); cursor: pointer; margin: 6px 6px 0 0; }
+button.primary { background: var(--accent); border-color: var(--accent);
+                 color: #fff; }
+button:disabled { opacity: .5; cursor: not-allowed; }
+.muted { color: var(--muted); font-size: 13px; }
+.banner { background: #fef3c7; border-bottom: 1px solid #f59e0b;
+          color: #92400e; padding: 8px 20px; font-size: 13px; }
+.banner.hidden { display: none; }
+.badge { font-size: 11px; border-radius: 999px; padding: 1px 8px;
+         color: #fff; display: inline-block; }
+.badge.none { background: var(--ok); }
+.badge.advisory { background: var(--warn); }
+.badge.severe { background: var(--bad); }
+.metric-card { border: 1px solid var(--line); border-radius: var(--radius);
+               padding: 10px 14px; margin: 8px 0; }
+.metric-card.severe { border-color: var(--bad); background: #fef2f2; }
+.value { font-size: 22px; font-weight: 600; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { border-bottom: 1px solid var(--line); padding: 5px 8px;
+         text-align: left; }
+th { color: var(--muted); font-weight: 500; }
+.state-chip { display: inline-block; background: var(--accent); color: #fff;
+              border-radius: 6px; padding: 3px 12px; font-weight: 600;
+              margin: 6px 0; }
+pre.out { background: #0f172a; color: #d1d5db; padding: 12px;
+          border-radius: var(--radius); overflow: auto; max-height: 320px;
+          font-size: 12px; }
+.curl { font-family: Consolas, monospace; font-size: 11px; color: var(--muted);
+        margin-top: 8px; word-break: break-all; }
+footer { padding: 14px 20px; border-top: 1px solid var(--line);
+         font-size: 12px; background: var(--card); }
+#pareto-chart svg { max-width: 100%; }
+.axis { stroke: var(--line); }
+.dot { fill: var(--accent); }
+.dot.front { fill: var(--ok); }

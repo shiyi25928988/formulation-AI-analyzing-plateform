@@ -55,7 +55,7 @@ severity 枚举只有 blocking/warning 两档，hint 语义更弱且不可映射
 python -m unittest discover -s optimization -q
 
 # 起服务（推理经 prediction-svc）
-python -m optimization.service --prediction-url http://127.0.0.1:8081 --port 8082
+python -m optimization.service --prediction-url http://127.0.0.1:8082 --port 8083
 ```
 
 ## 替身清单（一期不做，接口不变）

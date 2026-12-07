@@ -300,7 +300,11 @@ class ParetoService:
                 ],
             })
         return 200, {"run_id": run_id, "points": points,
-                     "provenance": run["provenance"]}
+                     "provenance": run["provenance"],
+                     # §16.3：整点剔除必须披露（约束 / OOD / skew 三分类 +
+                     # 推理预算消耗），前端据此渲染降级与剔除说明
+                     "rejected": dict(run["rejected"]),
+                     "evaluations": run["evaluations"]}
 
     # ---- POST /constraints/check -----------------------------------------
 
@@ -439,7 +443,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def make_server(predictor: Callable[[dict], dict] | None, *,
-                host: str = "127.0.0.1", port: int = 8080,
+                host: str = "127.0.0.1", port: int = 8083,
                 **service_kwargs) -> ThreadingHTTPServer:
     """构造服务；``service_kwargs`` 透传给 ParetoService。"""
     service = ParetoService(predictor, **service_kwargs)
@@ -451,15 +455,32 @@ def make_server(predictor: Callable[[dict], dict] | None, *,
     return ThreadingHTTPServer((host, port), BoundHandler)
 
 
+def prediction_response_to_metrics(response: dict) -> dict:
+    """prediction-svc 契约响应（``predictions`` 数组）→ predictor 口径
+    （``metrics`` 字典 + ``provenance``）。
+
+    B08 接线实测发现：main() 的 HTTP 客户端此前把 /predict 响应原样返回，
+    而 ``run_pareto`` 读的是 ``result["metrics"]``——形状错位会让全部候选
+    被误判 severe 剔除（``metrics=None → severe``）。收敛为单一适配函数，
+    main() 与 demo 栈共用，测试钉住。
+    """
+    return {
+        "metrics": {p["metric"]: p
+                    for p in (response.get("predictions") or [])
+                    if p.get("metric")},
+        "provenance": response.get("provenance") or {},
+    }
+
+
 def main() -> int:                            # pragma: no cover - 手工入口
     import argparse
     import os
     parser = argparse.ArgumentParser(description="optimization-svc")
     parser.add_argument("--prediction-url",
                         default=os.environ.get("PREDICTION_URL",
-                                               "http://127.0.0.1:8081"))
+                                               "http://127.0.0.1:8082"))
     parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=8082)
+    parser.add_argument("--port", type=int, default=8083)
     args = parser.parse_args()
 
     def predictor(formula: dict) -> dict:      # prediction-svc HTTP 客户端
@@ -470,7 +491,8 @@ def main() -> int:                            # pragma: no cover - 手工入口
             method="POST",
             headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req) as r:
-            return json.loads(r.read().decode("utf-8"))
+            return prediction_response_to_metrics(
+                json.loads(r.read().decode("utf-8")))
 
     srv = make_server(predictor, host=args.host, port=args.port)
     print(f"optimization-svc listening on {args.host}:{args.port} "

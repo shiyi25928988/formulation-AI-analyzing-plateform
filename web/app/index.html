@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AdheFormAI 配方研发工作台（B08 原型）</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header>
+  <h1>AdheFormAI 配方研发工作台 <span class="tag">B08 页面原型</span></h1>
+  <nav id="tabs">
+    <button class="tab active" data-tab="bench">配方工作台</button>
+    <button class="tab" data-tab="pareto">Pareto 优化</button>
+    <button class="tab" data-tab="al">推荐 · 实验</button>
+    <button class="tab" data-tab="data">数据面</button>
+  </nav>
+  <div id="health" class="health"></div>
+</header>
+<div id="degrade-banner" class="banner hidden"></div>
+
+<main>
+  <!-- ==================== 配方工作台 ==================== -->
+  <section id="tab-bench" class="page active">
+    <div class="grid">
+      <div class="card">
+        <h2>配方输入（FS-v1.0 八维）</h2>
+        <div id="bench-form" class="form"></div>
+        <label class="row"><input type="checkbox" id="bench-tg" checked> tg_like</label>
+        <label class="row"><input type="checkbox" id="bench-shear"> lap_shear_like</label>
+        <button id="bench-run" class="primary">预测</button>
+        <div id="bench-curl" class="curl"></div>
+      </div>
+      <div class="card wide" id="bench-result">
+        <h2>预测结果</h2>
+        <p class="muted">输入配方后点击「预测」。区间三档 0.50/0.70/0.90，未校准档会显式标记（宁缺毋假）。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== Pareto 优化 ==================== -->
+  <section id="tab-pareto" class="page">
+    <div class="card">
+      <h2>多目标优化（Pareto 前沿）</h2>
+      <div class="form grid4">
+        <label>目标 1 <select id="pareto-m1"><option value="tg_like">tg_like</option><option value="lap_shear_like">lap_shear_like</option></select>
+          <select id="pareto-d1"><option value="maximize">maximize</option><option value="minimize">minimize</option></select></label>
+        <label>目标 2 <select id="pareto-m2"><option value="lap_shear_like">lap_shear_like</option><option value="tg_like">tg_like</option><option value="_none">（单目标）</option></select>
+          <select id="pareto-d2"><option value="maximize">maximize</option><option value="minimize">minimize</option></select></label>
+        <label>推理预算 <input id="pareto-budget" type="number" value="100" min="100" step="50"></label>
+        <label>目标下限（target_min）<input id="pareto-tmin" type="number" value="95"></label>
+      </div>
+      <button id="pareto-run" class="primary">运行 Pareto</button>
+      <div id="pareto-status" class="muted"></div>
+    </div>
+    <div class="grid">
+      <div class="card wide"><h2>前沿散点</h2><div id="pareto-chart"></div></div>
+      <div class="card"><h2>剔除与溯源披露</h2><div id="pareto-meta" class="muted">运行后显示：约束/OOD/skew 三类整点剔除计数（§16.3 降级与剔除必须披露）。</div></div>
+    </div>
+    <div class="card" id="pareto-table-wrap"><h2>前沿点</h2><div id="pareto-table"></div></div>
+  </section>
+
+  <!-- ==================== 推荐 · 实验 ==================== -->
+  <section id="tab-al" class="page">
+    <div class="card">
+      <h2>主动学习推荐（active-learning-svc）</h2>
+      <div class="form grid4">
+        <label>策略 <select id="al-strategy">
+          <option value="active_ucb">active_ucb（UCB 探索）</option>
+          <option value="active_ei">active_ei（EI 下界）</option>
+          <option value="doe_latin">doe_latin（冷启动）</option>
+          <option value="doe_full_fractional">doe_full_fractional（冷启动）</option>
+        </select></label>
+        <label>批次大小 <input id="al-k" type="number" value="3" min="1" max="24"></label>
+        <label>target_min <input id="al-tmin" type="number" value="95"></label>
+        <label>最小间距 <input id="al-dist" type="number" value="0.05" step="0.01"></label>
+      </div>
+      <button id="al-run" class="primary">生成推荐批次</button>
+      <div id="al-status" class="muted"></div>
+      <div id="al-batch"></div>
+    </div>
+    <div class="card" id="exp-panel">
+      <h2>实验台（experiment-svc，九态状态机）</h2>
+      <div class="form grid4">
+        <label>实验 ID <input id="exp-id" placeholder="采纳推荐后自动填入"></label>
+        <label>操作者 <input id="exp-actor" value="工程师A"></label>
+      </div>
+      <div id="exp-state" class="state-chip">—</div>
+      <div id="exp-actions"></div>
+      <div id="exp-log"></div>
+    </div>
+  </section>
+
+  <!-- ==================== 数据面 ==================== -->
+  <section id="tab-data" class="page">
+    <div class="card">
+      <h2>data-hub-svc（导入 / 冻结 / 血缘）</h2>
+      <button id="data-import" class="primary">导入合成批次（QC 三路处置）</button>
+      <button id="data-freeze">冻结快照</button>
+      <div id="data-status" class="muted"></div>
+    </div>
+    <div class="card">
+      <h2>血缘审计（lineage_edge，方向：下游 → 上游）</h2>
+      <div class="form grid4">
+        <label>快照码 <input id="lin-snap" placeholder="SNP-YYYYMMDD-xxxxxxxx"></label>
+        <label>trace 类型 <select id="lin-type"><option>formula_version</option><option>snapshot</option><option>model</option><option>recommendation</option><option>experiment</option></select></label>
+        <label>trace ID <input id="lin-id" placeholder="uuid 或批次码"></label>
+      </div>
+      <button id="lin-audit">溯源完整率审计</button>
+      <button id="lin-trace">双向 trace</button>
+      <pre id="lin-out" class="out">（查询结果 JSON）</pre>
+    </div>
+  </section>
+</main>
+<footer class="muted">
+  B08 页面原型：五条链路（data-hub / experiment / prediction / optimization / active-learning）全部经 <code>/api</code> 反代接入。
+  降级提示按架构 §16.3：服务不可达 / OOD 两级处置 / 未校准区间宁缺毋假 / 解释可降级 / 整点剔除披露。
+  演示栈为内存替身存储（web/README.md），服务层均为生产代码。
+</footer>
+<script src="/app.js"></script>
+</body>
+</html>

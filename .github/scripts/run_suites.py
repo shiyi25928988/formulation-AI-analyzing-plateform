@@ -37,6 +37,7 @@ SUITES: tuple[tuple[str, list[str], str | None], ...] = (
     ("replay", ["discover", "-s", "tests/replay"], None),
     ("canary", ["test_canary"], "canary"),
     ("contracts", ["test_contracts"], "packages/contracts/tools"),
+    ("web", ["discover", "-s", "web"], None),
 )
 
 _RAN = re.compile(r"^Ran (\d+) test", re.MULTILINE)
