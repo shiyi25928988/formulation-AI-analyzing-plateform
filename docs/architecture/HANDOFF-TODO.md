@@ -264,15 +264,29 @@ metrics_json，门禁报告移入 `metrics_json.gate_report`），「列名 ⊆ 
 各自的权威；`artifact_fingerprint` 指纹替身函数删除，checksum 单一来源 =
 规范化 JSON sha256；MinIO 仍未接（`db://` 协议外移时替换，接口不变）。
 
-### 16. [ ] 下一轮接续点（R3.12 建议）
+### 16. [x] R3.12：B08 前端启动（已交付，2026-12-07）
 
-- **B08 前端启动**：data-hub + experiment + prediction + optimization +
-  active-learning 五条链路全部可接；推荐闭环服务面 + 传输面 + 数据面均闭合，
-  训练侧工件链路也已打通（R3.11）
-- **约束库 T0 重建落表**：`doe_design.params_json.candidates` 的写入端
-  （补全候选池生产侧，与 DbPoolReader 对齐）
-- **真库写侧接线**：model_registry / feature_set / dataset_snapshot 的
-  uuid FK 图谱落 pg（列名口径已就位，R3.11）
+**交付**：`web/`（配方工作台 / Pareto 图 / 实验台 + 数据面，vanilla JS 零
+依赖）+ `serve.py` 静态托管 + `/api/{svc}` 反代 + `demo_stack.py` demo
+装配器（单一内存存储驱动五个生产服务层原样运行，训练侧走 R3.11 工件链路，
+推荐/优化/预测消费同一注册版本）；§16.3 降级提示全落地（健康灯 + severe
+拒答卡 + 未校准标注 + 解释 deferred + 剔除披露 + 推荐 severe 披露）；
+**推荐 → 一键采纳 → 九态流转**闭环可点。426 → 441 项（web 套件 15 项，
+CI 十三套件）。**接线实测修复**：optimization main() predictions→metrics
+形状错位（全部候选误判 severe 的真 bug，`prediction_response_to_metrics`
+单一适配）；`get_front` 补 rejected/evaluations 披露；端口默认值冲突与
+prediction-url 错位修正。
+**立场**：反代不吞契约问题；前端显式携带租户/幂等头（不由代理注入）；
+demo 存储是内存替身但门禁不弱化；UI 渲染细节人工验收，单测钉传输面契约。
+
+### 17. [ ] 下一轮接续点（R3.13 建议）
+
+- **推荐批次落表 / 真库写侧接线**：recommendation 表批次语义对齐（001 已有表）；
+  model_registry / feature_set / dataset_snapshot uuid FK 图谱落 pg（R3.11
+  列口径已就位）——demo 栈的 DemoStore 对齐 pg 后即生产可部署
+- **B08 后续**：配方工作台表单对接真实导入 CSV（现 demo 固定合成批次）；
+  模型卡页面（GET /models/{v}/model-card 契约已有、页面未接）
+- **约束库 T0 重建落表**：`doe_design.params_json.candidates` 写入端
 - **B10** 权限矩阵细表 + RLS 策略测试；**B11** 气隙离线包与三层回滚演练；
   **B13** 剩余（import-linter、OpenAPI diff）
 - **B12** 白皮书改写（卡客户基线确认）；**B14** 多材料体系配置化扩展验证（卡一期闭环）

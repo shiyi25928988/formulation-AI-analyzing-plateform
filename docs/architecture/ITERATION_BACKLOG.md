@@ -102,29 +102,28 @@
 | R3.9 | 2026-12-07 | active-learning-svc HTTP 层 + 事件总线接线 | HTTP 层（`POST /recommend` 202 + `GET /recommendations/{batch_id}` + `/healthz`，RFC 9457，幂等重放走 `Idempotency-Replay` 响应头，`make_server`/`main` 端口 8082 沿 experiment 装配惯例）+ `pg_event_sink(store, consumers=())` 事件总线适配（emit → `PostgresStore.emit` → `domain_event` §16.4 信封 + 审计哈希链，`build_envelope` 内含 publisher 归属 + validate_payload 双门禁，换通道不弱化；`aggregate_id` = 推荐批次 id；写库成功后同事务喂 `LineageWriter.consume`——**推荐批次自动成 `recommended_by` 血缘边**）；无新迁移（003 `domain_event` 与 001 `lineage_edge` 均已就位）；门禁先于落库（越界 publisher 不产生半写，测试以真实 `build_envelope` 校验）；`main()` 不装 surrogate/pool_reader 替身——诚实失败（ConfigurationError / task failed 不静默）；测试坑：HTTP 用例共用幂等键会 409 串扰，改每请求独立键；27→37 项；CI 十二套件 408 项全过 | `9cc5735`、`8a4a689` |
 | R3.10 | 2026-12-07 | active-learning 接真：模型工件存储 + 注册表加载 + 候选池落表读取 | migration 005 `model_artifact`（append-only 工件存储：payload 树集成 JSON + checksum 规范化 sha256、`UNIQUE(tenant_id, model_version)`、RLS + 显式 REVOKE 默认权限沿 004 教训）；`active_learning/surrogate.py`——`TreeEnsemble` 与回放 BaggedEnsemble 同算法（**同 seed 同输入逐位一致，等价测试钉住**）+ 工件 JSON 往返 / `save_artifact`·`load_artifact`（加载侧 checksum 复算，不匹配拒载）/ `RegistrySurrogate`（真 DDL 口径 version/stage/artifact_ref，stage 守卫 deprecated 拒载 + ref 协议守卫非 `db://` 拒绝 + 指标存在性守卫）/ `DbPoolReader`（`doe:{code}` → doe_design.params_json.candidates 形状校验）；`assemble_service` main 与单测共用真库装配（bundle 从 registry 行构造，feature_set_version 经 feature_set 表解析缺失拒绝——provenance 不容猜测）+ `metrics_allowed` 装配指标绑定（单指标 surrogate 越界 400 防 provenance 混淆）；mapping 补登记 model_registry/doe_design/feature_set 读侧口径（lifecycle 替身列口径不受影响，保留项 5）；迁移验证新教训：**append-only 表不能写清理段**——superuser 也被 reject_mutation 拦截，跨轮靠 down 整表重建；口径修正：R3.8 曾记「001 无 recommendation 表」有误，表存在，落表属批次语义对齐；37→53 项；迁移断言 A–O 77 条 × 2 轮全绿；CI 十二套件 424 项全过 | `eec2dd4`、`b44a947` |
 | R3.11 | 2026-12-07 | 训练侧落工件：注册链路接 save_artifact + 替身列口径对齐真 DDL | **T0 注册即落工件**——`register` 签名改 `artifact_payload`/`feature_set_id`/`metrics`，门禁全过先 `save_artifact` 落 model_artifact（append-only）再入册 `artifact_ref = db://model_artifact/<version>`，**门禁失败不落工件**（append-only 无孤儿）；注册行真 DDL 列口径（version/stage/artifact_ref/feature_set_id/dataset_snapshot_id/metrics_json，门禁报告移入 `metrics_json.gate_report` §5.5 口径），替身列 model_version/model_stage/artifact_uri/artifact_checksum/feature_fingerprint/gate_report 全消除，「列名 ⊆ mapping 规格」断言机械钉住——**保留项 5 的 model_registry 部分收口**；T1 守卫①升级 `load_artifact` checksum 复算（真校验防静默损坏）+ ref 协议核对、守卫②走 feature_set.`definition_hash`；**训练实现接真**：BaggedEnsemble（回放替身）→ TreeEnsemble（生产实现，同 seed 同输入逐位一致已钉住）——skeleton `_fit_one` 与 gates G1 复现同换，训练产物即可序列化，回放世界模型不动；feature_set 行真 DDL 口径（definition_hash/generator_version）；skeleton 内存镜像 APPEND_ONLY 补 model_artifact（005 触发器镜像）；事件 payload 保持契约字段名、行列名走 DDL——事件与存储各自对齐各自的权威；`artifact_fingerprint` 指纹替身函数删除（checksum 单一来源 = 规范化 JSON sha256）；闭环测试钉住「训练落工件 → RegistrySurrogate 加载 → 逐位复现预测」——训练侧与推理侧同一条工件链路；424→426 项（lifecycle 41→44），CI `--expect` 426 | `145da0e`、`c1d751b` |
+| R3.12 | 2026-12-07 | B08 前端启动：配方工作台 / Pareto 图 / 实验台，五链路一起接 | `web/` 三件——静态 SPA（vanilla JS 零框架零构建：四页签配方工作台/Pareto/推荐·实验/数据面）+ `serve.py` 标准库静态托管 + `/api/{svc}` 反代（原样转发不吞契约；前端显式带 X-Tenant-Id/Idempotency-Key）+ `demo_stack.py` demo 装配器（DemoStore=SkeletonStore+uuid 主键+resolve_master+信封 emit，单一存储驱动五个生产服务层原样运行；训练走 R3.11 工件链路，推荐/优化/预测消费同一注册版本；doe:DEMO-POOL 候选池落表）；§16.3 降级提示全落地——五服务健康灯 8s 轮询 + 降级横幅、severe OOD 红色拒答卡、calibrated=false 显式标注、解释 deferred 提示、Pareto 剔除三分类披露、推荐 severe 披露而非剔除；**推荐 → 一键采纳 → 九态流转闭环可点**；接线实测修复：optimization main() predictions→metrics 形状错位（全部候选误判 severe 的真 bug，`prediction_response_to_metrics` 单一适配函数）、get_front 补 rejected/evaluations 披露、端口默认值冲突与 prediction-url 错位（8081→8082，optimization 默认端口 8083）；426→441 项（web 套件 15 项，CI 十三套件 --expect 441） | 本轮提交号见 git log |
 
 ---
 
-## 6. 下一轮（R3.12）建议
+## 6. 下一轮（R3.13）建议
 
-> R3 首轮 B05、R3.1–R3.2 保留项、R3.3–R3.11（data-hub-svc / experiment-svc /
+> R3 首轮 B05、R3.1–R3.2 保留项、R3.3–R3.12（data-hub-svc / experiment-svc /
 > prediction-svc / lineage_edge / optimization-svc / active-learning-svc 服务层 /
-> HTTP 层与事件总线 / surrogate·pool 接真 / **训练侧落工件**）均已交付（见 §5
-> 迭代记录）；R2 验收汇总见 `docs/architecture/R2-ACCEPTANCE-SUMMARY.md` §7。
+> HTTP 层与事件总线 / surrogate·pool 接真 / 训练侧落工件 / **B08 前端启动**）
+> 均已交付（见 §5 迭代记录）；R2 验收汇总见 `docs/architecture/R2-ACCEPTANCE-SUMMARY.md` §7。
 
-**已完成**：B05；保留项 1/2/3/4/6 闭环；**保留项 5 的 model_registry / feature_set
-列口径部分已收口（R3.11）**，artifact 校验和替身升级为真 checksum 复算；可运行
-服务 5/9；「训练落工件 → 注册 → RegistrySurrogate 加载」工件链路训练侧与推理侧
-贯通。一期「推荐 → 实验 → 回写 → 重训」闭环的服务面、传输面、数据面（读侧 +
-训练侧工件）均已闭合。
+**已完成**：B05；B08 前端启动（页面原型：配方工作台 / Pareto 图 / 实验台 +
+数据面，五链路经反代全部可接，推荐 → 一键采纳 → 九态闭环可点，§16.3 降级
+提示全落地）；保留项 1/2/3/4/6 闭环 + 保留项 5 的 model_registry / feature_set
+列口径收口（R3.11）；可运行服务 5/9 + web 原型。接线实测修复 optimization
+main() 形状错位真 bug 与 get_front 剔除披露缺失。
 
-**下一主矛盾**：**B08 前端启动**——五条真实链路可接；或**约束库 T0 重建落表**
-（`doe_design.params_json.candidates` 写入端，补全候选池生产侧）；或**真库写侧
-接线**（model_registry / feature_set / dataset_snapshot 的 uuid FK 图谱落 pg，
-列名口径已就位）。
+**下一主矛盾**：**真库写侧接线**（model_registry / feature_set / dataset_snapshot
+uuid FK 图谱落 pg + recommendation 批次语义对齐——demo 栈 DemoStore 对齐 pg 后
+即生产可部署）；或**约束库 T0 重建落表**（`doe_design.params_json.candidates`
+写入端）；或 B08 后续（真实 CSV 导入对接 + 模型卡页面）。
 
-**其后**：B10 权限矩阵细表 + RLS 策略细表测试（P2；C/D/G/H/K/L/N/O 组断言可作回归底座）、B11 气隙离线包与三层回滚演练（P2）、B13 剩余的 import-linter 与 OpenAPI diff、事件投递 outbox 化、推荐批次落表（001 已有 recommendation 表，属批次语义对齐）。
+**其后**：B10 权限矩阵细表 + RLS 策略细表测试（P2）、B11 气隙离线包与三层回滚演练（P2）、B13 剩余的 import-linter 与 OpenAPI diff、事件投递 outbox 化。
 
 **R3 全程不做**：真实数据接入测试环境、多租户管理 UI、LIMS 对接、知识图谱、生成模型、GNN、私有 LLM。
-
-> 幸存者偏差诊断已随 B02 落地（附录 B.1，依据见 §17.2）：回放前先核查历史序列 `failed / cancelled` 占比与原因完整度，再选全量 / 保守两档；保守模式报告自动标注，轮次下降数字不得对外引用。

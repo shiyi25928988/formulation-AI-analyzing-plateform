@@ -5,6 +5,32 @@
 
 ---
 
+## [R3.12 · B08 前端启动：配方工作台 / Pareto 图 / 实验台，五链路一起接] · 2026-12-07
+
+**主矛盾**：工程师用不上——五个可运行服务没有页面，推荐无法被实际采纳。本切片交付 B08 页面原型并把五条链路全部接通。
+
+### 新增
+
+- **`web/`**：静态 SPA（`app/`：index.html + app.js + styles.css，vanilla JS 零框架零构建）+ `serve.py`（标准库静态托管 + `/api/{svc}/...` 反代，不解析业务 payload——契约问题在服务层暴露）+ `demo_stack.py`（demo 装配器）
+- **四页签信息架构**（B08 口径）：配方工作台（FS-v1.0 八维输入 → 预测：三档区间 + provenance + OOD 徽标 + 解释降级提示）/ Pareto 优化（1–2 目标 + SVG 散点 + 剔除三分类披露）/ 推荐·实验（UCB/EI/DOE 推荐 → **一键采纳为实验** → 九态逐步流转 + 状态日志）/ 数据面（导入 QC 三路处置 / 快照冻结 / 血缘溯源完整率审计 + 双向 trace）
+- **§16.3 降级提示全落地**：五服务健康灯（8s 轮询）+ 降级横幅；severe OOD 红色拒答卡；`calibrated=false` 显式标注；`explanation=deferred` 提示；Pareto 剔除计数披露；推荐候选 severe **披露而非剔除**徽标强制复核
+- **demo 装配器**：`DemoStore`（SkeletonStore + uuid 主键 + resolve_master + 信封形状 emit）单一存储驱动**五个生产服务层原样运行**；训练侧走 R3.11 口径（TreeEnsemble → save_artifact → 真DDL注册行 → assemble_service 加载）——推荐/优化/预测消费同一注册版本；demo 与生产解耦（生产 `--no-demo` 反代五服务，前端零改动）
+- **测试 426 → 441**（web 套件 15 项，CI 十三套件）：demo 装配、反代路由/静态/目录穿越拦截、五链路经反代的契约红线（provenance 必返、区间 calibrated 显式、severe 拒答、剔除披露、九态留痕、血缘成边）、上游不可达 503 problem
+
+### 接线实测发现并修复（服务面）
+
+- **optimization main() 形状错位（真 bug）**：HTTP predictor 把 prediction 契约响应（`predictions` 数组）原样返回，`run_pareto` 读 `metrics` 字典 → **全部候选被误判 severe 剔除**。收敛为 `prediction_response_to_metrics` 单一适配函数（main 与 demo 栈共用），测试钉住
+- **`get_front` 剔除披露缺失**：`rejected`/`evaluations` 只在 202 task 里、前沿响应无处可取 → 补入（§16.3）
+- **端口默认值冲突与错位**：prediction/optimization/active-learning 默认都 8082；optimization `--prediction-url` 默认指 8081（experiment-svc，错位）→ optimization 默认端口 8083、prediction-url 默认指 8082，demo 栈支持逐端口覆盖
+
+### 关键立场
+
+- 反代不吞契约问题（原样转发方法/体/头/状态码）；前端显式携带 `X-Tenant-Id` + `Idempotency-Key`（HTTP 契约口径，不由代理偷偷注入）
+- demo 存储是内存替身，但**门禁不弱化**：服务层运行时契约校验、append-only、九态白名单、血缘幂等全部原样生效
+- UI 渲染细节不在单测范围（原型人工验收）；单测钉的是传输面契约与降级语义
+
+---
+
 ## [R3.11 · 训练侧落工件：注册链路接 save_artifact + 替身列口径对齐真 DDL] · 2026-12-07
 
 **主矛盾**：`save_artifact` API 就绪但训练侧未接——模型注册链路仍走「minio:// 假引用 + 指纹校验和替身 + 内存替身列名」，注册行与真 DDL 双口径（保留项 5 的 model_registry 部分）。本切片把训练产物落真工件表，并把 lifecycle 注册行列名逐字对齐 001 DDL。
