@@ -16,7 +16,7 @@ if _ROOT not in sys.path:
 from skeleton import pipeline as P                     # noqa: E402
 from skeleton.store import (                           # noqa: E402
     AppendOnlyError, CrossTenantError, DuplicateEventError,
-    IllegalTransitionError, SkeletonStore,
+    IllegalTransitionError, SkeletonStore, StoreError,
 )
 from tests.replay import synthetic as world            # noqa: E402
 
@@ -183,6 +183,68 @@ class TestStep8Retrain(unittest.TestCase):
         out = pipe.step8_retrain()
         self.assertNotEqual(out["model_version"], out["retrain_of"])
         self.assertEqual(out["gate"], "pass")
+
+    def test_step8_runs_full_formal_gate(self):
+        """保留项 4：step8 走 lifecycle G0–G5（production-rel 口径），无简化门禁。"""
+        _, pipe, _ = fresh_pipeline()
+        rec = pipe.step6_recommend(n=1)[0]
+        pipe.step7_writeback(rec["id"])
+        rep = pipe.step8_retrain()["gate_report"]
+        self.assertEqual(rep["metrics"]["caliber"], "production-rel")
+        self.assertEqual([r["rule_id"] for r in rep["results"]],
+                         ["G0", "G1", "G2", "G3", "G4", "G5"])
+        self.assertTrue(all(r["status"] == "PASS" for r in rep["results"]),
+                        rep["results"])
+
+    def test_g1_reproducible_on_actual_training_rows(self):
+        """G1 口径：增量重训须按实际训练行复现；默认 _split 口径会误判。"""
+        from lifecycle.gates import run_register_gate
+        _, pipe, _ = fresh_pipeline()
+        rec = pipe.step6_recommend(n=1)[0]
+        pipe.step7_writeback(rec["id"])
+        out = pipe.step8_retrain()
+        g1 = next(r for r in out["gate_report"]["results"]
+                  if r["rule_id"] == "G1")
+        self.assertEqual(g1["status"], "PASS", g1["detail"])
+        # 同一模型用默认 _split 训练行复现 → 判不可复现（证明显式传参必要）
+        rep = run_register_gate(pipe, prev_rmse=None)
+        g1_default = next(r for r in rep["results"] if r["rule_id"] == "G1")
+        self.assertEqual(g1_default["status"], "FAIL", g1_default["detail"])
+
+    def test_gate_failure_not_registered(self):
+        """门禁失败 = 不入册 + ModelGateFailed 留痕（G0 指纹被篡改）。"""
+        store = SkeletonStore()
+        pipe = P.SkeletonPipeline(store, seed=11)
+        pipe.step1_import(make_world_rows(seed=11))
+        pipe.step2_snapshot("initial")
+        pipe.step3_feature_set()
+        row = store.where("feature_set", version=pipe.feature_set_version)[0]
+        row["fingerprint"] = "sha256:tampered"
+        with self.assertRaises(StoreError):
+            pipe.step4_train()
+        self.assertEqual(store.where("model_registry"), [])
+        types = {e["type"] for e in store.where("audit_event")}
+        self.assertIn("ModelGateFailed", types)
+
+
+class TestRegistrySingleSchema(unittest.TestCase):
+    def test_no_legacy_skeleton_rows(self):
+        """保留项 6：model_registry 只有生命周期 schema，无骨架简化行。"""
+        store, pipe, _ = fresh_pipeline()
+        rec = pipe.step6_recommend(n=1)[0]
+        pipe.step7_writeback(rec["id"])
+        pipe.step8_retrain()
+        rows = store.where("model_registry")
+        self.assertEqual(len(rows), 2)
+        for r in rows:
+            for key in ("model_version", "model_type", "model_stage",
+                        "artifact_uri", "artifact_checksum",
+                        "feature_fingerprint", "dataset_snapshot_id",
+                        "gate_report", "metrics_json"):
+                self.assertIn(key, r)
+            for legacy in ("version", "status", "metrics"):
+                self.assertNotIn(legacy, r)
+            self.assertEqual(r["model_stage"], "registered")
 
 
 class TestStep9ClosedLoop(unittest.TestCase):

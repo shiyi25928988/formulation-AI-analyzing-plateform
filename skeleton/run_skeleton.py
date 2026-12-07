@@ -42,7 +42,7 @@ def main() -> int:
 
     # 4 训练
     tr = pipe.step4_train()
-    print(f"[4] 训练: {tr['model_version']}（train_n={tr['train_n']}, eval_n={tr['eval_n']}, 双指标 tg_like/lap_shear_like + conformal 三档）")
+    print(f"[4] 训练: {tr['model_version']}（train_n={tr['train_n']}, eval_n={tr['eval_n']}, 双指标 tg_like/lap_shear_like + conformal 三档；G0–G5 门禁通过 → T0 入册）")
 
     # 5 单点预测
     pred1 = pipe.step5_predict(PROBE)
@@ -61,7 +61,9 @@ def main() -> int:
 
     # 8 重训 + 门禁
     rt = pipe.step8_retrain()
-    print(f"[8] 重训: {rt['retrain_of']} → {rt['model_version']}（门禁 pass：固定评估集 RMSE 漂移 ≤ 0.5×噪声底噪；tg_like {rt['rmse_before']['tg_like']} → {rt['rmse_after']['tg_like']}，lap_shear {rt['rmse_before']['lap_shear_like']} → {rt['rmse_after']['lap_shear_like']}）")
+    rules = "".join(r["rule_id"] for r in rt["gate_report"]["results"]
+                    if r["status"] == "PASS")
+    print(f"[8] 重训: {rt['retrain_of']} → {rt['model_version']}（G0–G5 正式门禁 pass [{rules}]，口径 {rt['gate_report']['metrics']['caliber']}；tg_like {rt['rmse_before']['tg_like']} → {rt['rmse_after']['tg_like']}，lap_shear {rt['rmse_before']['lap_shear_like']} → {rt['rmse_after']['lap_shear_like']}）")
 
     # 9 闭环可见
     pred2 = pipe.step5_predict(PROBE)["predictions"][0]

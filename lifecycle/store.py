@@ -21,6 +21,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import sys
 import os
 
@@ -46,6 +48,17 @@ ALLOWED_TRANSITIONS: set[tuple[str, str]] = {
 MAX_PRODUCTION_PER_TYPE = 2
 
 SOURCE = "model-lifecycle-svc"
+
+
+def artifact_fingerprint(version: str, metrics: dict) -> str:
+    """artifact 校验和替身（单一事实来源）：模型评估指纹的 sha256。
+
+    生产替换为 MinIO artifact 字节流哈希；骨架与生命周期编排共用本函数，
+    保证 T0 记录与 T1 复算口径一致。
+    """
+    basis = json.dumps({"version": version, "metrics": metrics},
+                       sort_keys=True, ensure_ascii=False)
+    return "sha256:" + hashlib.sha256(basis.encode()).hexdigest()
 
 
 class LifecycleError(StoreError):

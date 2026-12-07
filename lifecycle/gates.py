@@ -95,9 +95,14 @@ def _mk_report(results: list[dict], metrics: dict) -> GateResult:
 
 def run_register_gate(pipe, *, prev_rmse: dict | None = None,
                       prev_pipe=None,
-                      caliber: str = "skeleton-abs") -> GateResult:
+                      caliber: str = "skeleton-abs",
+                      train_rows: list | None = None) -> GateResult:
     """G0–G5 短路求值。``prev_rmse`` 为上一版本固定评估集 RMSE（G2 基线）；
     ``prev_pipe`` 为上一版本管线（C2 双版本对照用，注册门禁不使用）。
+
+    ``train_rows`` 显式指定 G1 复现所用的训练行：增量重训（骨架 step8）
+    的实际训练集与 ``_split`` 口径不同（新增回写样本、评估集跨代固定），
+    不传则退回 ``_split``（首版本训练与之一致）。
 
     失败即停：已执行项记 PASS/FAIL，未执行项记 SKIPPED（模型卡可见）。
     """
@@ -134,8 +139,9 @@ def run_register_gate(pipe, *, prev_rmse: dict | None = None,
     results.append({"rule_id": "G0", "status": "PASS",
                     "detail": "三元组互相引用且指纹一致"})
 
-    # ---- G1 可复现性（同代码 + 同快照 + 同种子重训） ---------------------
-    train_rows, _ = pipe._split(pipe._training_rows())
+    # ---- G1 可复现性（同代码 + 同数据 + 同种子重训） ---------------------
+    if train_rows is None:
+        train_rows, _ = pipe._split(pipe._training_rows())
     code = "tg_like"
     y = [r["measured"][code] for r in train_rows]
     X = [pipe._feat(r["x"]) for r in train_rows]

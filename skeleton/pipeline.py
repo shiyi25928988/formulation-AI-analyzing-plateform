@@ -5,11 +5,11 @@
   步骤 1  导入 + 阻断级 QC           → §7.1 / B05 正式规则引擎（三路处置）
   步骤 2  版本化快照 + 单位归一       → §3.5 dataset_snapshot（T0 语义）
   步骤 3  特征工厂固定 feature_set_version → §5.1 / ADR-04
-  步骤 4  双指标训练 + conformal 校准 → §5.2（代理模型替身，接口不变）
+  步骤 4  双指标训练 + conformal 校准 + G0–G5 注册 → §5.2 / §5.5（B09 单一门禁来源）
   步骤 5  单点预测：数值+区间+溯源+OOD → §4.3（必返字段全部实现）
   步骤 6  约束过滤下的批次推荐        → §5.4（不确定性采样，批量去冗余）
   步骤 7  录入实验结果 → QC → 新快照  → §6.1 九态状态机
-  步骤 8  触发重训，门禁通过 → 新版本  → §5.5
+  步骤 8  触发重训，正式门禁通过 → 新版本入册  → §5.5（lifecycle.gates，production-rel）
   步骤 9  下一轮推荐与上一轮不同      → 闭环可见性（B03 验收要点）
   步骤 10 全过程审计可反查            → store.verify_audit / trace
 
@@ -77,13 +77,18 @@ def _quantile(sorted_vals: list[float], level: float) -> float:
 
 
 class SkeletonPipeline:
-    def __init__(self, store, seed: int = 7, rule_set=None):
+    def __init__(self, store, seed: int = 7, rule_set=None,
+                 gate_caliber: str = "production-rel"):
         self.store = store
         self.rng = random.Random(seed)
         self.seed = seed
         # B05：QC 规则集可配置（默认 §3.3 三级口径）；版本随快照冻结。
         self.qc_rule_set = rule_set or DEFAULT_RULE_SET
         self.qc_report = None
+        # B09：门禁与注册口径统一走 lifecycle（单一事实来源），骨架不再
+        # 自带简化门禁；model_type 与生命周期编排一致，版本号空间独立。
+        self.gate_caliber = gate_caliber
+        self.model_type = "lgbm-reg"
         self.model = {}                   # metric_code -> BaggedEnsemble
         self.calib = {}                   # metric_code -> {level: half_width}
         self.eval_rows = None             # 固定评估集（门禁可比性）
@@ -214,6 +219,46 @@ class SkeletonPipeline:
         self.model[code] = model
         self.calib[code] = {lv: _quantile(resid, float(lv)) for lv in INTERVAL_LEVELS}
 
+    # ---- 门禁 + 注册（B09 单一来源：lifecycle.gates / lifecycle.store） ----
+
+    def _next_model_version(self) -> str:
+        """骨架版本号空间（SK-xxx）；与生命周期编排的 MV-xxx 不冲突。"""
+        n = sum(1 for r in self.store.where("model_registry")
+                if str(r.get("model_version", "")).startswith("SK-"))
+        return f"SK-{n + 1:03d}"
+
+    def _register_candidate(self, model_version: str, *,
+                            prev_rmse: dict | None,
+                            train_rows: list) -> dict:
+        """G0–G5 → T0 注册。失败 = 不入册 + ModelGateFailed，旧版本继续服务。
+
+        model_registry 行统一由 ModelLifecycleStore 建立（保留项 6：消除
+        骨架简化行与生命周期行的双 schema）。
+        """
+        from lifecycle.gates import run_register_gate     # 延迟导入，避免循环
+        from lifecycle.store import (ModelLifecycleStore, artifact_fingerprint)
+
+        report = run_register_gate(self, prev_rmse=prev_rmse,
+                                   caliber=self.gate_caliber,
+                                   train_rows=train_rows)
+        m = report["metrics"]
+        row = ModelLifecycleStore(self.store).register(
+            model_version=model_version, model_type=self.model_type,
+            artifact_uri=f"minio://artifacts/{model_version}.pkl",
+            artifact_checksum=artifact_fingerprint(model_version, m),
+            feature_set_version=m.get("feature_set_version"),
+            feature_fingerprint=m.get("feature_fingerprint"),
+            dataset_snapshot_id=m.get("dataset_snapshot_id"),
+            gate_report={k: report[k]
+                         for k in ("passed", "checked_rules", "results")})
+        if row is None:
+            failed = [r for r in report["results"] if r["status"] == "FAIL"]
+            raise StoreError(f"gate failed ({report.failed_rule}): {failed}")
+        self.store.update("model_registry", row["id"],
+                          {"metrics_json": {"gate": m}})
+        self.model_version = model_version
+        return report
+
     def step4_train(self) -> dict:
         rows = self._training_rows()
         train_rows, eval_rows = self._split(rows)
@@ -221,23 +266,16 @@ class SkeletonPipeline:
             self.eval_rows = eval_rows          # 首轮固定，门禁跨轮可比
         for code in METRICS:
             self._fit_one(code, train_rows)
-        mv = f"M-{len(self.store.where('model_registry')) + 1:03d}"
-        self.store.insert("model_registry", {
-            "tenant_id": self.store.tenant_id, "version": mv,
-            "feature_set_version": self.feature_set_version,
-            "snapshot_id": self.snapshot_id, "status": "promoted",
-            "metrics": {c: self._eval_rmse(c) for c in METRICS},
-        })
-        self.model_version = mv
+        mv = self._next_model_version()
         self.store.emit("model-lifecycle-svc", "ModelTrained",
                         {"model_version": mv,
                          "feature_set_version": self.feature_set_version,
                          "snapshot_id": self.snapshot_id},
                         event_id=f"MT-{mv}")
-        self.store.emit("model-lifecycle-svc", "ModelPromoted",
-                        {"model_version": mv}, event_id=f"MP-{mv}")
+        gate = self._register_candidate(mv, prev_rmse=None,
+                                        train_rows=train_rows)
         return {"model_version": mv, "train_n": len(train_rows),
-                "eval_n": len(eval_rows)}
+                "eval_n": len(eval_rows), "gate_report": gate}
 
     def _eval_rmse(self, code: str) -> float:
         n = len(self.eval_rows)
@@ -390,6 +428,13 @@ class SkeletonPipeline:
     # ---- 步骤 8：触发重训 + 门禁 -------------------------------------------
 
     def step8_retrain(self) -> dict:
+        """触发重训 → G0–G5 正式门禁 → T0 注册（失败=不入册，旧版本继续服务）。
+
+        保留项 4 收口：不再自带「RMSE 漂移 ≤0.5×噪声」简化门禁，门禁单一
+        来源为 ``lifecycle.gates.run_register_gate``（口径 ``self.gate_caliber``）。
+        G1 传入本次实际训练行——增量重训的训练集与首轮 ``_split`` 不同，
+        按 ``_split`` 复现会误判不可复现。
+        """
         prev_rmse = {c: self._eval_rmse(c) for c in METRICS}
         old_version = self.model_version
         rows = self._training_rows()
@@ -398,35 +443,18 @@ class SkeletonPipeline:
         for code in METRICS:
             self._fit_one(code, train_rows)
         new_rmse = {c: self._eval_rmse(c) for c in METRICS}
-        # §5.5 门禁（骨架简化口径）：固定评估集上 RMSE 漂移不超过
-        # 0.5 × 测量噪声底噪——小样本下单样本重训的评估噪声大于模型收益，
-        # 相对阈值会误判；生产门禁为多指标 + 历史留出 + 充分样本后的相对比较。
-        gate = all(new_rmse[c] <= prev_rmse[c] + 0.5 * METRICS[c]["noise"]
-                   for c in METRICS)
-        mv = f"M-{len(self.store.where('model_registry')) + 1:03d}"
-        self.store.insert("model_registry", {
-            "tenant_id": self.store.tenant_id, "version": mv,
-            "feature_set_version": self.feature_set_version,
-            "snapshot_id": self.snapshot_id,
-            "status": "promoted" if gate else "rejected_by_gate",
-            "metrics": new_rmse})
-        if not gate:
-            self.store.emit("model-lifecycle-svc", "ModelGateFailed",
-                            {"model_version": mv, "rmse": new_rmse})
-            raise StoreError(f"gate failed: {prev_rmse} -> {new_rmse}")
-        self.model_version = mv
-        self.prev_eval_rmse = prev_rmse
+        mv = self._next_model_version()
         self.store.emit("model-lifecycle-svc", "ModelTrained",
                         {"model_version": mv,
                          "retrain_of": old_version,
                          "snapshot_id": self.snapshot_id},
                         event_id=f"MT-{mv}")
-        self.store.emit("model-lifecycle-svc", "ModelPromoted",
-                        {"model_version": mv, "retrain_of": old_version},
-                        event_id=f"MP-{mv}")
+        gate = self._register_candidate(mv, prev_rmse=prev_rmse,
+                                        train_rows=train_rows)
+        self.prev_eval_rmse = prev_rmse
         return {"model_version": mv, "retrain_of": old_version,
                 "rmse_before": prev_rmse, "rmse_after": new_rmse,
-                "gate": "pass"}
+                "gate": "pass", "gate_report": gate}
 
     # ---- 步骤 9 + 10：闭环可见性与审计反查 ----------------------------------
 

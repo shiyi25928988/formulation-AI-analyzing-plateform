@@ -35,7 +35,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from skeleton.store import SkeletonStore                 # noqa: E402  (类型标注)
 from skeleton.pipeline import METRICS                   # noqa: E402
-from lifecycle.store import ModelLifecycleStore         # noqa: E402
+from lifecycle.store import (                          # noqa: E402
+    ModelLifecycleStore, artifact_fingerprint,
+)
 from lifecycle.gates import (                           # noqa: E402
     GateResult, median_shift_sigma, run_canary_gate, run_register_gate,
 )
@@ -242,7 +244,5 @@ class LifecyclePipeline:
 
     @staticmethod
     def _artifact_fingerprint(version: str, metrics: dict) -> str:
-        """artifact 校验和替身（生产：MinIO 字节流 sha256）。"""
-        basis = json.dumps({"version": version, "metrics": metrics},
-                           sort_keys=True, ensure_ascii=False)
-        return "sha256:" + hashlib.sha256(basis.encode()).hexdigest()
+        """artifact 校验和替身（生产：MinIO 字节流 sha256）；委托单一来源。"""
+        return artifact_fingerprint(version, metrics)
