@@ -87,6 +87,18 @@ run_file "$HERE/003_assertions.sql"
 step "断言 G+H（003 RLS 隔离 / 角色权限）"
 run_file "$HERE/003_rls_assertions.sql"
 
+step "up 004_experiment_state_log"
+run_file "$MIG/004_experiment_state_log.sql"
+
+step "断言 I+J（004 结构口径 / 状态日志 / 追加写 / 约束）"
+run_file "$HERE/004_assertions.sql"
+
+step "断言 K+L（004 RLS 隔离 / 角色权限）"
+run_file "$HERE/004_rls_assertions.sql"
+
+step "down 004_experiment_state_log"
+run_file "$MIG/004_experiment_state_log.down.sql"
+
 step "down 003_datahub_event_store"
 run_file "$MIG/003_datahub_event_store.down.sql"
 
@@ -136,5 +148,14 @@ run_file "$HERE/003_assertions.sql"
 
 step "二次 up 后重跑断言 G+H"
 run_file "$HERE/003_rls_assertions.sql"
+
+step "二次 up 004_experiment_state_log"
+run_file "$MIG/004_experiment_state_log.sql"
+
+step "二次 up 后重跑断言 I+J"
+run_file "$HERE/004_assertions.sql"
+
+step "二次 up 后重跑断言 K+L"
+run_file "$HERE/004_rls_assertions.sql"
 
 printf '\n\033[32mMIGRATION VERIFY OK（up -> 断言 -> down -> up -> 断言）\033[0m\n'

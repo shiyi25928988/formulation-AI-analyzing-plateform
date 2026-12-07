@@ -35,7 +35,9 @@ class TableSpec:
     append_only: bool = False
 
 
-# 导入链路涉及的表（001 + 003）。列名与 DDL 逐字一致。
+# 服务链路涉及的表（001 + 003 + 004）。列名与 DDL 逐字一致。
+# datahub 与 experiment 两个服务共用本注册表与 pg_store（§4.1 共享主数据与
+# 事件流），各自的 service 层决定可触达的子集。
 TABLE_SPECS: dict[str, TableSpec] = {
     "formula": TableSpec(
         columns=("id", "tenant_id", "project_id", "code",
@@ -94,6 +96,39 @@ TABLE_SPECS: dict[str, TableSpec] = {
         required=("rule_id", "level", "expression", "message"),
         jsonb=frozenset({"scope_json", "params_json"}),
         defaults={"scope_json": ["*", "*"], "params_json": {}, "enabled": True},
+    ),
+    # ---- experiment-svc 链路的表（001 + 004，R3.4）----
+    # 与 data-hub 共享主数据与事件流（§4.1），故共用同一注册表与 pg_store。
+    "experiment": TableSpec(
+        columns=("id", "tenant_id", "project_id", "code", "batch_id",
+                 "formula_version_id", "recommendation_id", "state",
+                 "state_reason", "planned_at", "finished_at", "operator_id",
+                 "device_id", "priority"),
+        required=("project_id", "code", "formula_version_id"),
+        defaults={"state": "RECOMMENDED", "priority": "normal"},
+    ),
+    "test_result": TableSpec(
+        columns=("id", "tenant_id", "experiment_id", "metric_id", "raw_ref",
+                 "value", "raw_value", "raw_unit", "test_standard",
+                 "test_condition_json", "fidelity", "qc_flag",
+                 "qc_report_ref"),
+        required=("experiment_id", "metric_id", "test_standard"),
+        jsonb=frozenset({"test_condition_json"}),
+        numeric=frozenset({"value", "raw_value"}),
+        defaults={"fidelity": "experiment", "qc_flag": "pass"},
+        # qc_flag/qc_report_ref 在 QC_PENDING 阶段由质量判定回写（§7.1），
+        # 故不是 append-only。
+    ),
+    "metric_definition": TableSpec(
+        columns=("id", "tenant_id", "code", "name", "unit", "direction",
+                 "acceptable_range"),
+        required=("code", "name", "unit", "direction"),
+    ),
+    "experiment_state_log": TableSpec(
+        columns=("id", "tenant_id", "experiment_id", "from_state", "to_state",
+                 "actor", "reason", "logged_at"),
+        required=("experiment_id", "from_state", "to_state", "actor"),
+        append_only=True,       # 004：状态日志不删不改，DDL 触发器兜底
     ),
 }
 

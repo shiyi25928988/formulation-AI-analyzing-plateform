@@ -32,8 +32,8 @@ jobs:
         with:
           python-version: '3.13'
 
-      - name: 八套件（--expect 防止测试被静默删减）
-        run: python .github/scripts/run_suites.py --expect 210
+      - name: 九套件（--expect 防止测试被静默删减）
+        run: python .github/scripts/run_suites.py --expect 251
 
       - name: 契约校验器
         working-directory: packages/contracts/tools
