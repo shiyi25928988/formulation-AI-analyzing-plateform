@@ -97,7 +97,7 @@
 
 | R3.6 | 2026-12-07 | lineage_edge 血缘写入：事件推导 + 双向查询 + 溯源完整率 | `datahub/lineage.py`（DERIVATIONS 五类事件 → 边、只消费契约 payload 真实字段；consume 事件消费式写边 + 先查后插幂等；record_snapshot_sources 冻结补录 derived_from——payload 不带来源行清单、只有冻结现场知道；trace 双向 BFS 环安全 + depth 截断；audit 溯源完整率三段必需边核对）；service import/freeze 就地消费 + 两个血缘只读 HTTP 端点；边方向约定「下游消费者 → 上游来源」单一导出两方向语义；无迁移（001 已有表 + 双向索引 + RLS）；40 项测试并入 datahub 套件（97）；CI 十套件 335 项全过；验收硬指标「溯源完整率 100%」从零代码变为可测 | `773a942`、`6ecbf5a` |
 
-| R3.7 | 2026-12-07 | optimization-svc 可运行化：多目标 Pareto + 约束检查 | `optimization/` 三文件（pareto 纯函数核心 O(n²) 第一层前沿、不引入 NSGA-II / service ConstraintChecker 复用 ingest QC 引擎（FormulaSpec→FS-v1.0 行向量再判定；hint 不进响应——契约 severity 仅两档）+ ParetoService 三操作 + 任务态 + 幂等 + HTTP / 36 项测试）；**边界原则机械化**——predictor 注入端口缺失即拒绝构造（推理一律经 prediction-svc）；三类整点剔除（blocking 约束违规不占推理预算 / severe OOD / provenance 混版本与 skew）+ 全点剔除任务 failed；`max_evaluations` 严格计数；实测 DEFAULT_RULE_SET 对合法配方 hint 级无 blocking、温度规则 R-05 只有下限（工艺边界完整化属规则库扩展）；无迁移无事件无 RLS 写入；CI 十一套件 371 项全过 | 待回填 |
+| R3.7 | 2026-12-07 | optimization-svc 可运行化：多目标 Pareto + 约束检查 | `optimization/` 三文件（pareto 纯函数核心 O(n²) 第一层前沿、不引入 NSGA-II / service ConstraintChecker 复用 ingest QC 引擎（FormulaSpec→FS-v1.0 行向量再判定；hint 不进响应——契约 severity 仅两档）+ ParetoService 三操作 + 任务态 + 幂等 + HTTP / 36 项测试）；**边界原则机械化**——predictor 注入端口缺失即拒绝构造（推理一律经 prediction-svc）；三类整点剔除（blocking 约束违规不占推理预算 / severe OOD / provenance 混版本与 skew）+ 全点剔除任务 failed；`max_evaluations` 严格计数；实测 DEFAULT_RULE_SET 对合法配方 hint 级无 blocking、温度规则 R-05 只有下限（工艺边界完整化属规则库扩展）；无迁移无事件无 RLS 写入；CI 十一套件 371 项全过 | `6b669c3`、`fda579f` |
 
 ---
 
