@@ -8,7 +8,7 @@
 
 ## 当前状态
 
-> **R2 进行中**：核心表 DDL、离线回放框架、walking skeleton（三条 P0）、服务契约包（B04）、语义断言 + 金丝雀配方集（B06）、版本化特征工厂（B07）已落地；B09 流水线详设完成（`docs/design/B09-PIPELINE-DETAIL-DESIGN.md`），实现待办。
+> **R2 已收官**：核心表 DDL、离线回放框架、walking skeleton（三条 P0）、服务契约包（B04）、语义断言 + 金丝雀配方集（B06）、版本化特征工厂（B07）、训练 → 门禁 → 注册 → 灰度流水线与模型卡（B09）均已落地；验收见 [`docs/architecture/R2-ACCEPTANCE-SUMMARY.md`](docs/architecture/R2-ACCEPTANCE-SUMMARY.md)（通过，保留项如实记录）。R3 首轮落地 B05 数据导入 + QC 阻断级规则引擎。
 
 | 项目 | 状态 |
 |---|---|
@@ -20,6 +20,7 @@
 | Walking skeleton | **已打通**：`skeleton/`（§18.2 十步端到端 + 21 项断言全过；两轮闭环演示推荐变化与审计反查命中；见 [`skeleton/README.md`](skeleton/README.md)） |
 | 静默失败防线 | **已落地**：`canary/`（语义断言五类 + 金丝雀集 v1.0 十二条合成配方；八类故障注入拦截率 100%；见 [`canary/README.md`](canary/README.md)） |
 | 特征单一来源 | **已落地**：`features/`（版本化特征工厂，训练与服务共用 transform，指纹入审计，变更走审批；见 [`features/README.md`](features/README.md)） |
+| 数据导入 / QC | **R3 首轮落地**：`ingest/`（声明式规则集 + 三路处置 + 失败样本库，规则版本随快照冻结；29 项测试全过；骨架步骤 1 已接正式引擎；见 [`ingest/README.md`](ingest/README.md)） |
 | CI / 部署清单 | 换行规范已落地，静态守护待建（B13） |
 
 ---
@@ -39,6 +40,7 @@
 | [`packages/contracts/README.md`](packages/contracts/README.md) | 服务契约包（B04）：九服务 OpenAPI 3.1 + 事件目录/信封 schema + 校验器五类检查与红线口径速查 |
 | [`canary/README.md`](canary/README.md) | 语义断言 + 金丝雀配方集（B06）：断言类别与静默失败来源对照、金丝雀覆盖剖面、八类故障注入拦截证据与生产集成路径 |
 | [`features/README.md`](features/README.md) | 版本化特征工厂（B07）：口径表（版本/指纹/变换/审批）、13 项验收测试覆盖与生产集成路径 |
+| [`ingest/README.md`](ingest/README.md) | 数据导入 + QC 规则引擎（B05）：三路处置、失败样本库、规则版本冻结、29 项验收测试与生产替换路径 |
 | [`docs/design/B09-PIPELINE-DETAIL-DESIGN.md`](docs/design/B09-PIPELINE-DETAIL-DESIGN.md) | 训练→门禁→注册→灰度流水线详设（B09）：状态机白名单、G0–G5/C1–C3 门禁序列、模型卡模板与 ≥80% 自动填充来源表 |
 | [`docs/architecture/B04-CHANGE-NOTES.md`](docs/architecture/B04-CHANGE-NOTES.md) | R2.3 变更说明：契约包交付清单、10 条关键契约决策、目录补录澄清、契约自冲突修正与验收结果 |
 | [`CHANGELOG.md`](CHANGELOG.md) | 架构版本与仓库提交的变更对照 |
@@ -112,13 +114,13 @@ L4 基础设施       计算/GPU · 对象存储 · 模型仓库 · LIMS/ELN · 
 
 ## 下一步
 
-待办已按优先级沉淀到 [`docs/architecture/ITERATION_BACKLOG.md`](docs/architecture/ITERATION_BACKLOG.md)（14 项，含依赖与状态）。下一轮 R2 只解一个主矛盾：**把纸面领域模型变成可运行、且能证明有效的最小系统**，三项交付为：
+R2 验收已完成（[`docs/architecture/R2-ACCEPTANCE-SUMMARY.md`](docs/architecture/R2-ACCEPTANCE-SUMMARY.md)），待办与状态见 [`docs/architecture/ITERATION_BACKLOG.md`](docs/architecture/ITERATION_BACKLOG.md)。R3 首轮只解一个主矛盾：**把数据导入与 QC 变成可运行、可验证的链路**——B05 已交付：
 
-1. 核心表 DDL 与迁移脚本（B01）
-2. 离线回放框架与基线报告（B02）—— 在花实验预算之前证明推荐策略有效
-3. Walking skeleton 端到端链路（B03）
+1. 可配置的 QC 阻断级规则引擎（§3.3 / §7.1，规则版本随快照冻结）
+2. 导入链路三路处置：放行 / 告警 / 阻断进失败样本库，留 QC 报告与审计
+3. 骨架步骤 1 已接正式引擎（替身收口），全量回归不退化
 
-R2 明确不做：真实数据接入、多租户管理 UI、LIMS 对接、知识图谱、生成模型、GNN、私有 LLM。
+下一候选：R2 保留项（Docker 验证 / CI 接入 / 骨架 step8 正式门禁 / 双 schema 合并）与 backlog B08、B10。R3 延续不做：真实数据接入测试环境、多租户管理 UI、LIMS 对接、知识图谱、生成模型、GNN、私有 LLM。保留项与接续点见 [`docs/architecture/HANDOFF-TODO.md`](docs/architecture/HANDOFF-TODO.md)。
 
 ---
 

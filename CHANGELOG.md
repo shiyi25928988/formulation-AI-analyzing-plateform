@@ -5,6 +5,24 @@
 
 ---
 
+## [R3 · B05 数据导入 + QC 阻断级规则引擎] · 2026-12-07
+
+**主题**：R3 首轮单一主矛盾 B05 落地——把「导入 + 阻断级 QC」从骨架替身变成可配置、可测试、可审计的正式引擎。
+
+**新增**
+- `ingest/`（`rules.py` / `qc.py` / `units.py` / `importer.py` / `test_ingest.py` / `README.md`）：声明式规则（`rule_id / level / expression / scope / message / params`）+ 内置谓词白名单（禁 eval）+ 版本内容寻址；逐行 QC 报告（行号 / 规则 ID / 严重度 / 规则版本）；单位归一保留 raw_value/raw_unit
+- 三路处置：放行 / 告警（打 `qc_flag=warn`）/ 阻断进 `qc_reject` 失败样本库（原始行、行号、规则版本留存，修正后重导入不覆盖原记录）；`hint` 进 `qc_review_queue` 人工复核
+- `FormulaImported` 事件 payload 对齐 B04 契约（`import_batch_id / row_count / blocked_count`）
+
+**变更**
+- `skeleton/pipeline.py`：步骤 1 改接 B05 引擎，`step1_import` 增返 `qc_report / warnings / review_queue / rule_set_version`；步骤 2 快照冻结 `qc_rule_set_version` + `qc_report_ref`；旧阻断文案保留，21 项骨架断言不退化
+- `README.md`、`ITERATION_BACKLOG.md`、`HANDOFF-TODO.md`、`skeleton/README.md`：R2 收官/R3 首轮状态口径同步，HEAD 回填至 `0af0716`
+
+**验证**
+- 七套件 **149 项全过**（ingest 29 + lifecycle 42 + skeleton 21 + features 13 + replay 10 + canary 16 + contracts 18）；契约校验器五类 PASS；数据红线零违例（全合成数据）
+
+---
+
 ## [R2.8 · 保留项 1 复检：greedy 基线过回放门禁] · 2026-11-25
 
 **主题**：R2.7 验收保留项 1（greedy 策略基线未过回放门禁）复检闭环——三项根因修复后 24 种子回放**三门禁全过**。

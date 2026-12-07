@@ -1,7 +1,7 @@
 # 交接 TODO（2026-11-25 · 切换工作电脑）
 
 > 本文件为跨机器交接快照。新环境 clone 本仓库后，以本文档 + `ITERATION_BACKLOG.md` §5（迭代记录）+ `R2-ACCEPTANCE-SUMMARY.md` §6（保留项）为权威进度源，无需其他会话上下文。
-> **当前 HEAD**：`676ffe3`（R2.8 收官）。每完成一项，请更新本文档勾选状态并按惯例提交。
+> **当前 HEAD**：`0af0716`（R2.8 收官 + 交接文档/权威回放报告入库）。每完成一项，请更新本文档勾选状态并按惯例提交。
 
 ## 环境基线（新电脑需重建）
 
@@ -9,7 +9,7 @@
 - Git（`.gitattributes` 已统一 LF，Windows 下无需额外配置）
 - 可选：Docker（保留项 2 用）；无 Docker 时的备选见保留项 2
 
-## 测试基线（切换前最后一次全量回归，120 项全过）
+## 测试基线（切换前 120 项；2026-12-07 复跑七套件 149 项全过）
 
 | 套件 | 数量 | 运行方式（注意目录差异） |
 |---|---|---|
@@ -19,6 +19,7 @@
 | features | 13 | 仓库根：`python -m unittest discover -s features -q` |
 | replay | 10 | 仓库根：`python -m unittest discover -s tests/replay -q`（若 discover 失败则进目录直跑 `test_replay`） |
 | contracts | 18 | **必须在 `packages/contracts/tools/` 目录内**：`python -m unittest test_contracts -q`；校验器：`python tools/validate.py`（同目录） |
+| ingest | 29 | 仓库根：`python -m unittest discover -s ingest -q` |
 
 ## TODO
 
@@ -62,11 +63,18 @@
 
 五项替身的生产替换路径（仅在验收汇总 §6 维护清单）：①artifact 校验和（现=指标指纹 sha256 → MinIO 字节流哈希）；②影子观察量（重复探测计 prediction_log → 真实请求节拍）；③灰度分流（阶梯替身 → 真实流量分片）；④C2/T2 中位偏差（合成对拍 → 真实双版本在线对拍）；⑤OOD 两级 severe 拒答替身。
 
-### 6. [ ] R3 启动：B05 数据导入 + QC 阻断级规则引擎（下一轮主矛盾）
+### 6. [x] R3 首轮：B05 数据导入 + QC 阻断级规则引擎（已交付，2026-12-07）
 
-- 一期真正瓶颈，决定可用样本量；备选 B08-CI（若 CI 提前完成）、B10
+- 产出 `ingest/`：声明式规则集 + 三路处置 + `qc_reject` 失败样本库 + QC 报告；规则版本随快照冻结；骨架步骤 1 已接正式引擎（替身收口）
+- 29 项验收测试全过；七套件合计 149 项全过；见 `ingest/README.md` 与 `CHANGELOG.md` R3 条目
 - 迭代规则：立场稳定（§1 排序 / ADR-01/02/03/12 变更需评审）、先证据后实现、文档与代码同批提交、每轮只解一个主矛盾、数据红线不可协商
 - **R3 全程不做**：真实数据接入、多租户 UI、LIMS 对接、知识图谱、生成模型、GNN、私有 LLM
+
+### 7. [ ] 下一轮接续点（R3.1 建议）
+
+- 先收口保留项 3 + 4：骨架 step8 接 lifecycle 正式门禁，并把 `model_registry` 双 schema 合并为单一 schema（两者互相依赖，不宜拆开）
+- 再接 CI（保留项 3 / B13）：workflow 覆盖七套件 + 契约校验器，运行目录差异照抄上表
+- 其后为 B08 前端原型、B10 权限矩阵细表
 
 ## 提交与协作惯例（不可协商）
 
