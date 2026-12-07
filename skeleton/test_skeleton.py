@@ -277,10 +277,18 @@ class TestStep10Audit(unittest.TestCase):
         store, pipe, _ = fresh_pipeline()
         rec = pipe.step6_recommend(n=1)[0]
         pipe.step7_writeback(rec["id"])
-        timeline = store.trace(rec["id"])
+        # 契约 RecommendationIssued 是批次事件，事件与推荐行靠
+        # recommendation_batch_id 关联（§18.5 fitness 7「推荐可追溯」）。
+        timeline = store.trace(rec["recommendation_batch_id"])
         kinds = {ev["type"] for ev in timeline}
         self.assertIn("RecommendationIssued", kinds)
-        self.assertIn("ExperimentCompleted", kinds)
+        # ExperimentCompleted 的契约 payload 只有 experiment_id /
+        # formula_version_id / completed_at / has_results（additionalProperties
+        # =false），**不含 recommendation_id**——推荐→实验的关联在 experiment
+        # 表的 recommendation_id 外键上，不在事件里。因此按 experiment_id 反查。
+        exp = store.where("experiment", recommendation_id=rec["id"])[0]
+        exp_kinds = {ev["type"] for ev in store.trace(exp["id"])}
+        self.assertIn("ExperimentCompleted", exp_kinds)
 
     def test_audit_tamper_detected(self):
         store, pipe, _ = fresh_pipeline()

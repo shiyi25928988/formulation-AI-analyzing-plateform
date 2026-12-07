@@ -71,7 +71,7 @@ class TestModelCard(unittest.TestCase):
         """§8 回滚记录：回滚后渲染可见触发源与回切目标（审计直取）。"""
         res = gen2(self.lp)                        # 同 store 第二代
         self.assertTrue(res.train_and_register(
-            model_version="MV-002")["registered"])
+            model_version="M-v4.0.0")["registered"])
         res.start_shadow()
         probes = [r["x"] for r in res.pipe.eval_rows]
         while res.shadow_observations() < MIN_SHADOW_REQUESTS:
@@ -79,10 +79,10 @@ class TestModelCard(unittest.TestCase):
         res.start_canary()
         self.assertTrue(res.promote()["promoted"])
         peer = res.rollback(trigger="drift-auto")
-        md2 = render_model_card(res, version="MV-002")["markdown"]
+        md2 = render_model_card(res, version="M-v4.0.0")["markdown"]
         self.assertIn("drift-auto", md2)
-        self.assertIn("MV-001", md2)
-        self.assertEqual(peer["model_version"], "MV-001")
+        self.assertIn("M-v2.0.0", md2)
+        self.assertEqual(peer["model_version"], "M-v2.0.0")
 
     def test_render_is_read_only(self):
         """渲染只读：不写任何表与审计事件（§5 契约 GET 语义）。"""

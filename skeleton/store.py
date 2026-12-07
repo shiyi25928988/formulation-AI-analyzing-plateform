@@ -82,6 +82,31 @@ def _rid(prefix: str) -> str:
     return f"{prefix}-{uuid.uuid4().hex[:8]}"
 
 
+def _snapshot_id() -> str:
+    """契约 DatasetSnapshotId pattern：``SNP-YYYYMMDD-xxxxxxxx``。
+
+    快照 ID 会原样出现在 DatasetSnapshotFrozen / DataAccepted / ModelTrained
+    的 ``dataset_snapshot_id`` 字段里，替身生成必须满足契约 pattern，否则
+    「替身能跑、真库合规」这件事无法验证。
+    """
+    import uuid
+    return (f"SNP-{datetime.now(timezone.utc).strftime('%Y%m%d')}"
+            f"-{uuid.uuid4().hex[:8]}")
+
+
+def _uuid_id() -> str:
+    """契约要求 uuid 的主键（qc_reject_id 等）。"""
+    import uuid
+    return str(uuid.uuid4())
+
+
+#: 主键形态必须满足契约的表（其余表沿用可读前缀 ``_rid``）
+ID_FACTORIES = {
+    "dataset_snapshot": _snapshot_id,     # DatasetSnapshotId pattern
+    "qc_reject": _uuid_id,                # ImportRowRejected.qc_reject_id 需 uuid
+}
+
+
 class SkeletonStore:
     """单租户上下文的内存存储；所有读写经此入口以强制不变量。"""
 
@@ -102,7 +127,8 @@ class SkeletonStore:
 
     def insert(self, table: str, row: dict) -> dict:
         row = dict(row)
-        row.setdefault("id", _rid(table[:4].upper()))
+        factory = ID_FACTORIES.get(table)
+        row.setdefault("id", factory() if factory else _rid(table[:4].upper()))
         row.setdefault("created_at", _now())
         tid = row.get("tenant_id", self.tenant_id)
         if tid != self.tenant_id:

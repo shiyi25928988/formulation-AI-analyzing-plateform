@@ -243,7 +243,15 @@ class RuleSet:
             object.__setattr__(self, "version", self._fingerprint())
 
     def _fingerprint(self) -> str:
-        blob = json.dumps([r.to_dict() for r in self.rules],
+        """内容寻址指纹，**与规则顺序无关**。
+
+        指纹按 rule_id 排序后计算：``rules`` 的顺序只影响 QC 报告的呈现次序
+        （默认集按 R 阻断 → W 告警 → H 提示排列），不应改变版本。落表后
+        （quality_rule，003）数据库返回行序不保证，若指纹依赖顺序，同一份
+        规则集重新加载会算出不同版本，「规则版本随快照冻结」（§7.1）即失效。
+        """
+        blob = json.dumps([r.to_dict() for r in sorted(self.rules,
+                                                       key=lambda r: r.rule_id)],
                           sort_keys=True, ensure_ascii=False, separators=(",", ":"))
         return "QC-" + hashlib.sha256(blob.encode("utf-8")).hexdigest()[:12]
 

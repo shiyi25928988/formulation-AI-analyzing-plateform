@@ -18,6 +18,8 @@
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import random
 import sys
@@ -34,7 +36,7 @@ from ingest import (                                 # noqa: E402  B05：QC 单�
     DEFAULT_RULE_SET, DataImporter, blocking_problems,
 )
 from skeleton.store import (                         # noqa: E402
-    INTERVAL_LEVELS, StoreError,
+    INTERVAL_LEVELS, StoreError, _now,
 )
 
 # ---- 第二指标（多任务演示）：拉剪类指标，简单非线性 + 噪声 --------------------
@@ -136,8 +138,13 @@ class SkeletonPipeline:
                     "formula_version_id": fv["id"], "name": name,
                     "value": row["x"][i]})
             accepted.append(fv)
-        self.store.emit("data-hub-svc", "FormulaVersionCreated",
-                        {"count": len(accepted)}, event_id=f"FVC-{self.seed}")
+            # 契约 FormulaVersionCreated 必填 formula_id / formula_version_id /
+            # version，且 additionalProperties=false——每版本一条，不发聚合 count。
+            self.store.emit("data-hub-svc", "FormulaVersionCreated",
+                            {"formula_id": f["id"],
+                             "formula_version_id": fv["id"],
+                             "version": 1},
+                            event_id=f"FVC-{self.seed}-{row['id']}")
         return {"accepted": accepted, "blocked": imported.blocked,
                 "warnings": imported.warnings,
                 "review_queue": imported.review_queue,
@@ -148,21 +155,34 @@ class SkeletonPipeline:
 
     def step2_snapshot(self, label: str) -> str:
         rows = self.store.where("formula_version")
+        row_ids = [r["id"] for r in rows]
+        # 快照内容哈希：冻结即写（§16.5 强一致）。覆盖行 ID 集合 + 规则集版本，
+        # 任一变化即新哈希——快照可复现性由此可验证，而不只是「存了个 ID」。
+        basis = json.dumps(
+            {"row_ids": row_ids,
+             "qc_rule_set_version": self.qc_rule_set.version,
+             "label": label},
+            sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        content_hash = "sha256:" + hashlib.sha256(basis.encode("utf-8")).hexdigest()
         snap = self.store.insert("dataset_snapshot", {
             "tenant_id": self.store.tenant_id, "label": label,
-            "row_ids": [r["id"] for r in rows],
+            "row_ids": row_ids,
             "unit_normalization": {
                 "phr": "as-recorded (already normalized, DECIMAL(12,4))",
                 "temp": "degC", "time": "h", "rh": "%"},
             "n_rows": len(rows),
+            "content_hash": content_hash,
             # B05：规则版本与 QC 报告随快照冻结（§7.1），训练可复现。
             "qc_rule_set_version": self.qc_rule_set.version,
             "qc_report_ref": self.qc_report.batch_id if self.qc_report else None,
         })
         self.snapshot_id = snap["id"]
+        # 契约 DatasetSnapshotFrozen：dataset_snapshot_id 走 DatasetSnapshotId
+        # pattern（SNP-YYYYMMDD-xxxxxxxx），content_hash 32–128 字符。
         self.store.emit("data-hub-svc", "DatasetSnapshotFrozen",
-                        {"snapshot_id": snap["id"], "label": label,
-                         "n_rows": len(rows)},
+                        {"dataset_snapshot_id": snap["id"],
+                         "content_hash": content_hash,
+                         "train_row_count": len(rows)},
                         event_id=f"SNAP-{label}")
         return snap["id"]
 
@@ -222,10 +242,14 @@ class SkeletonPipeline:
     # ---- 门禁 + 注册（B09 单一来源：lifecycle.gates / lifecycle.store） ----
 
     def _next_model_version(self) -> str:
-        """骨架版本号空间（SK-xxx）；与生命周期编排的 MV-xxx 不冲突。"""
-        n = sum(1 for r in self.store.where("model_registry")
-                if str(r.get("model_version", "")).startswith("SK-"))
-        return f"SK-{n + 1:03d}"
+        """契约 ModelVersion pattern：``M-v<major>.<minor>.<patch>``。
+
+        R3.3 起骨架与生命周期编排共用同一版本号空间（两者都数 model_registry
+        的行数取下一个 major），不再用 SK-xxx / MV-xxx 隔离——契约 pattern
+        只接受 semver，隔离前缀会直接违约。
+        """
+        n = len(self.store.where("model_registry"))
+        return f"M-v{n + 1}.0.0"
 
     def _register_candidate(self, model_version: str, *,
                             prev_rmse: dict | None,
@@ -269,8 +293,10 @@ class SkeletonPipeline:
         mv = self._next_model_version()
         self.store.emit("model-lifecycle-svc", "ModelTrained",
                         {"model_version": mv,
+                         "model_version_of": self.model_type,
+                         "dataset_snapshot_id": self.snapshot_id,
                          "feature_set_version": self.feature_set_version,
-                         "snapshot_id": self.snapshot_id},
+                         "metrics": {c: self._eval_rmse(c) for c in METRICS}},
                         event_id=f"MT-{mv}")
         gate = self._register_candidate(mv, prev_rmse=None,
                                         train_rows=train_rows)
@@ -355,21 +381,33 @@ class SkeletonPipeline:
                            "score": round(std, 4)})
         scored.sort(key=lambda s: -s["score"])
         top = scored[:n]
+        # 批次 ID 先定，再写行：契约 RecommendationIssued 是**批次**事件
+        # （candidates 为数组），事件与行靠 recommendation_batch_id 关联。
+        # 注意不用 DDL 的 recommendation.batch_id——那是 uuid FK → doe_design，
+        # 与契约的字符串批次标识不是一回事。
+        batch_id = f"RECB-{self.seed}-{len(self.store.where('recommendation')) + 1}"
         recs = []
         for s in top:
             rec = self.store.insert("recommendation", {
                 "tenant_id": self.store.tenant_id,
+                "recommendation_batch_id": batch_id,
                 "candidate_id": s["candidate_id"],
                 "formula_version_id": s["fv_id"],
                 "model_version": self.model_version,
                 "feature_set_version": self.feature_set_version,
                 "snapshot_id": self.snapshot_id,
                 "strategy": "uncertainty_sampling", "score": s["score"]})
-            self.store.emit("active-learning-svc", "RecommendationIssued",
-                            {"recommendation_id": rec["id"],
-                             "candidate_id": s["candidate_id"],
-                             "model_version": self.model_version})
             recs.append(rec)
+        self.store.emit("active-learning-svc", "RecommendationIssued",
+                        {"recommendation_batch_id": batch_id,
+                         "candidates": [
+                             {"candidate_id": s["candidate_id"],
+                              "x": list(s["x"]),
+                              "expected_gain": s["score"]}
+                             for s in top],
+                         "strategy": "uncertainty_sampling",
+                         "model_version": self.model_version},
+                        event_id=f"REC-{batch_id}")
         return recs
 
     # ---- 步骤 7：录入实验结果 → QC → 新快照（九态状态机走全） ----------------
@@ -393,7 +431,9 @@ class SkeletonPipeline:
             self.store.update("experiment", exp["id"], {"state": state})
         self.store.emit("experiment-svc", "ExperimentCompleted",
                         {"experiment_id": exp["id"],
-                         "recommendation_id": rec_id})
+                         "formula_version_id": fv["id"],
+                         "completed_at": _now(),
+                         "has_results": True})
         if qc_pass:
             self.store.update("experiment", exp["id"],
                               {"state": "ACCEPTED"})
@@ -407,11 +447,17 @@ class SkeletonPipeline:
                 "formula_id": fv["formula_id"],
                 "version": 2, "candidate_id": fv["candidate_id"],
                 "x": fv["x"], "measured": measured})
-            self.store.emit("auth-audit-svc", "DataAccepted",
-                            {"experiment_id": exp["id"],
-                             "formula_version_id": fv2["id"]})
             self.performed_ids.add(fv["candidate_id"])
+            # 先冻结快照再发 DataAccepted：契约必填 dataset_snapshot_id，
+            # 原来的顺序（先发事件后建快照）根本拿不到该字段。
             snap = self.step2_snapshot(label=f"after-{rec['candidate_id']}")
+            # publisher 口径：§16.4 目录规定 DataAccepted 由 data-hub-svc 发布
+            # （质量判定归 data-hub），不是 auth-audit-svc。
+            self.store.emit("data-hub-svc", "DataAccepted",
+                            {"experiment_id": exp["id"],
+                             "formula_version_id": fv2["id"],
+                             "dataset_snapshot_id": snap,
+                             "fidelity": "experiment"})
             return {"experiment_id": exp["id"], "snapshot_id": snap,
                     "measured": measured, "qc_pass": True}
         else:
@@ -419,6 +465,11 @@ class SkeletonPipeline:
             self.store.update("experiment", exp["id"],
                               {"state": "REJECTED",
                                "state_reason": "qc: measured out of spec window"})
+            # 契约 DataRejected 必填 experiment_id + reason_codes；此前从不发出，
+            # 实验级拒收在事件流里完全不可见。
+            self.store.emit("data-hub-svc", "DataRejected",
+                            {"experiment_id": exp["id"],
+                             "reason_codes": ["QC-MEASURED-OUT-OF-SPEC"]})
             return {"experiment_id": exp["id"], "qc_pass": False,
                     "state": "REJECTED"}
 
@@ -446,8 +497,10 @@ class SkeletonPipeline:
         mv = self._next_model_version()
         self.store.emit("model-lifecycle-svc", "ModelTrained",
                         {"model_version": mv,
-                         "retrain_of": old_version,
-                         "snapshot_id": self.snapshot_id},
+                         "model_version_of": self.model_type,
+                         "dataset_snapshot_id": self.snapshot_id,
+                         "feature_set_version": self.feature_set_version,
+                         "metrics": new_rmse},
                         event_id=f"MT-{mv}")
         gate = self._register_candidate(mv, prev_rmse=prev_rmse,
                                         train_rows=train_rows)

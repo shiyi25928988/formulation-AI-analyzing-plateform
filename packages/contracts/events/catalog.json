@@ -16,6 +16,18 @@
       "architecture_ref": "ARCHITECTURE.md §16.4"
     },
     {
+      "type": "ImportRowRejected",
+      "publisher": "data-hub-svc",
+      "consumers": [
+        "model-lifecycle-svc",
+        "auth-audit-svc"
+      ],
+      "delivery": "at-least-once-idempotent",
+      "payload_ref": "events.schema.json#/$defs/ImportRowRejected",
+      "architecture_ref": "ARCHITECTURE.md §3.3 / §7.1 / §16.4",
+      "note": "R3.3 补录：导入行维度的阻断明细事件。FormulaImported 只带聚合 blocked_count，明细原先无事件可发；DataRejected 是 experiment_id 维度的实验 QC 拒收，两者不可互换。失败样本库 qc_reject 为权威明细。"
+    },
+    {
       "type": "FormulaVersionCreated",
       "publisher": "data-hub-svc",
       "consumers": [

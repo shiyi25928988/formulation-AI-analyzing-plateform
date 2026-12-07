@@ -233,9 +233,14 @@ class LifecyclePipeline:
                 f"{self.version} at {row['model_stage']}, expected {stage}")
 
     def _next_version(self) -> str:
+        """契约 ModelVersion pattern：``M-v<major>.<minor>.<patch>``。
+
+        与骨架共用同一版本号空间（都数 model_registry 行数取下一个 major），
+        R3.3 起不再用 MV-xxx 前缀——契约 pattern 只接受 semver。
+        """
         reg = self.pipe.store.where("model_registry")
         n = sum(1 for r in reg if "model_version" in r)
-        return f"MV-{n + 1:03d}"
+        return f"M-v{n + 1}.0.0"
 
     def _recompute_checksum(self) -> str:
         row = self.lc.require(self.version)

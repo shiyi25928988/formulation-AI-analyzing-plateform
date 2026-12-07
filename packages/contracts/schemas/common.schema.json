@@ -31,7 +31,7 @@
       "type": "string",
       "pattern": "^M-v[0-9]+\\.[0-9]+\\.[0-9]+$",
       "examples": ["M-v1.0.0"],
-      "description": "模型版本，与 model_registry.registry_id 对应。"
+      "description": "模型版本，与 model_registry.version 对应。"
     },
     "DatasetSnapshotId": {
       "type": "string",

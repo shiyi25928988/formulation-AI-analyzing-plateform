@@ -1,0 +1,205 @@
+# -*- coding: utf-8 -*-
+"""表列映射与行转换：把调用方的行 dict 变成 001/003 DDL 的可写入列。
+
+纯函数、零依赖。行键名与 DDL 列名逐字对齐——不做隐式改名，避免「内存行能写、
+真库写不进」的错位在适配层被悄悄吞掉。
+
+三类特殊列：
+  * ``jsonb``  —— Python dict/list → json.dumps，SQL 侧显式 ``::jsonb`` 转换；
+  * ``array``  —— Python list → text[]（psycopg 原生适配 list）；
+  * ``numeric``—— 走 ``Decimal``/字符串，避免二进制浮点误差（§3.2 DECIMAL 禁浮点）。
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from decimal import Decimal
+from typing import Any
+
+
+class MappingError(ValueError):
+    """行数据不满足目标表的列约束（缺必填、未知列、类型不符）。"""
+
+
+@dataclass(frozen=True)
+class TableSpec:
+    """一张表的写入规格。"""
+
+    columns: tuple[str, ...]
+    required: tuple[str, ...] = ()
+    jsonb: frozenset[str] = frozenset()
+    array: frozenset[str] = frozenset()
+    numeric: frozenset[str] = frozenset()
+    defaults: dict[str, Any] = field(default_factory=dict)
+    #: 追加写表：UPDATE/DELETE 一律拒绝（DDL 触发器之外的第二道应用层守卫）
+    append_only: bool = False
+
+
+# 导入链路涉及的表（001 + 003）。列名与 DDL 逐字一致。
+TABLE_SPECS: dict[str, TableSpec] = {
+    "formula": TableSpec(
+        columns=("id", "tenant_id", "project_id", "code",
+                 "confidentiality_level", "created_by"),
+        required=("project_id", "code", "created_by"),
+        defaults={"confidentiality_level": "L1_internal"},
+    ),
+    "formula_version": TableSpec(
+        columns=("id", "tenant_id", "formula_id", "version_no", "parent_id",
+                 "change_reason", "approval_status", "snapshot_json", "created_by"),
+        required=("formula_id", "version_no", "snapshot_json", "created_by"),
+        jsonb=frozenset({"snapshot_json"}),
+        defaults={"approval_status": "draft"},
+        append_only=True,
+    ),
+    "formula_component": TableSpec(
+        columns=("id", "tenant_id", "version_id", "material_id", "batch_id",
+                 "role", "mass_part", "equivalent_ratio", "note"),
+        required=("version_id", "material_id", "role", "mass_part"),
+        numeric=frozenset({"mass_part", "equivalent_ratio"}),
+    ),
+    "process_condition": TableSpec(
+        columns=("id", "tenant_id", "version_id", "step_seq", "param_key",
+                 "value", "unit", "normalized_value"),
+        required=("version_id", "step_seq", "param_key", "unit"),
+        numeric=frozenset({"value", "normalized_value"}),
+    ),
+    "qc_reject": TableSpec(
+        columns=("id", "tenant_id", "import_batch_id", "line_no", "candidate_id",
+                 "raw_row", "reason_codes", "problems", "qc_report_ref",
+                 "rule_set_version"),
+        required=("import_batch_id", "line_no", "raw_row", "reason_codes",
+                  "qc_report_ref", "rule_set_version"),
+        jsonb=frozenset({"raw_row", "problems"}),
+        array=frozenset({"reason_codes"}),
+        append_only=True,
+    ),
+    "qc_review_queue": TableSpec(
+        columns=("id", "tenant_id", "import_batch_id", "line_no", "candidate_id",
+                 "reasons", "status", "resolved_by", "resolved_at"),
+        required=("import_batch_id", "line_no"),
+        jsonb=frozenset({"reasons"}),
+        defaults={"status": "pending"},
+    ),
+    "dataset_snapshot": TableSpec(
+        columns=("id", "tenant_id", "code", "scope_json", "storage_ref",
+                 "row_count", "content_hash", "created_by"),
+        required=("code", "storage_ref", "content_hash", "created_by"),
+        jsonb=frozenset({"scope_json"}),
+        defaults={"scope_json": {}},
+        append_only=True,
+    ),
+    "quality_rule": TableSpec(
+        columns=("id", "tenant_id", "rule_id", "level", "expression",
+                 "scope_json", "message", "params_json", "enabled"),
+        required=("rule_id", "level", "expression", "message"),
+        jsonb=frozenset({"scope_json", "params_json"}),
+        defaults={"scope_json": ["*", "*"], "params_json": {}, "enabled": True},
+    ),
+}
+
+#: 003 的 domain_event 由 pg_store.emit 专用写入，不走通用 insert
+EVENT_TABLES = frozenset({"domain_event", "domain_event_chain_head"})
+
+
+def to_decimal(value: Any) -> Decimal | None:
+    """数值列转 Decimal。float 先转 str 再转 Decimal，避免二进制误差。"""
+    if value is None:
+        return None
+    if isinstance(value, Decimal):
+        return value
+    if isinstance(value, bool):
+        raise MappingError(f"numeric 列不接受 bool: {value!r}")
+    if isinstance(value, (int, float)):
+        return Decimal(str(value))
+    if isinstance(value, str):
+        try:
+            return Decimal(value)
+        except Exception as exc:  # noqa: BLE001
+            raise MappingError(f"numeric 列无法解析 {value!r}: {exc}") from exc
+    raise MappingError(f"numeric 列不接受 {type(value).__name__}")
+
+
+def build_insert(table: str, row: dict, *, tenant_id: str) -> tuple[str, list]:
+    """返回 (SQL, 参数列表)。tenant_id 由存储层注入，不接受行内覆盖。"""
+    spec = TABLE_SPECS.get(table)
+    if spec is None:
+        raise MappingError(f"未登记的表 {table!r}（可用：{sorted(TABLE_SPECS)}）")
+
+    unknown = set(row) - set(spec.columns) - {"created_at", "updated_at"}
+    if unknown:
+        raise MappingError(
+            f"{table}: 行含未知列 {sorted(unknown)}"
+            f"（DDL 列：{sorted(spec.columns)}）")
+
+    merged = {**spec.defaults, **{k: v for k, v in row.items()
+                                  if k in spec.columns}}
+    missing = [c for c in spec.required if merged.get(c) is None]
+    if missing:
+        raise MappingError(f"{table}: 缺必填列 {missing}")
+
+    cols: list[str] = []
+    params: list = []
+    for col in spec.columns:
+        if col == "tenant_id":
+            cols.append(col)
+            params.append(tenant_id)
+            continue
+        if col not in merged:
+            continue                      # 交给 DDL DEFAULT（id / created_at …）
+        val = merged[col]
+        if col in spec.jsonb:
+            cols.append(col)
+            params.append(json.dumps(val, ensure_ascii=False, sort_keys=True))
+        elif col in spec.array:
+            if not isinstance(val, (list, tuple)):
+                raise MappingError(f"{table}.{col}: 需为 list，实际 {type(val).__name__}")
+            cols.append(col)
+            params.append(list(val))
+        elif col in spec.numeric:
+            cols.append(col)
+            params.append(to_decimal(val))
+        else:
+            cols.append(col)
+            params.append(val)
+
+    placeholders = []
+    for col in cols:
+        if col in spec.jsonb:
+            placeholders.append("%s::jsonb")
+        elif col in spec.numeric:
+            placeholders.append("%s::numeric")
+        else:
+            placeholders.append("%s")
+    sql = (f"INSERT INTO {table} ({', '.join(cols)}) "
+           f"VALUES ({', '.join(placeholders)}) RETURNING *")
+    return sql, params
+
+
+def build_select(table: str, match: dict, *, tenant_id: str,
+                 columns: tuple[str, ...] | None = None) -> tuple[str, list]:
+    """按等值条件查询；租户条件由 RLS 强制，这里再显式加一道便于断言失败定位。"""
+    spec = TABLE_SPECS.get(table)
+    if spec is None and table not in EVENT_TABLES:
+        raise MappingError(f"未登记的表 {table!r}")
+    allowed = set(spec.columns) if spec else {"id", "tenant_id", "type",
+                                              "event_id", "aggregate_id",
+                                              "correlation_id", "occurred_at",
+                                              "seq", "source", "data",
+                                              "prev_hash", "hash",
+                                              "idempotency_key",
+                                              "schema_version", "spec_version"}
+    unknown = set(match) - allowed
+    if unknown:
+        raise MappingError(f"{table}: 查询条件含未知列 {sorted(unknown)}")
+
+    cols = ", ".join(columns) if columns else "*"
+    where = ["tenant_id = %s"]
+    params: list = [tenant_id]
+    for k, v in match.items():
+        if k in (spec.jsonb if spec else frozenset()):
+            where.append(f"{k} = %s::jsonb")
+            params.append(json.dumps(v, ensure_ascii=False, sort_keys=True))
+        else:
+            where.append(f"{k} = %s")
+            params.append(v)
+    return f"SELECT {cols} FROM {table} WHERE {' AND '.join(where)}", params

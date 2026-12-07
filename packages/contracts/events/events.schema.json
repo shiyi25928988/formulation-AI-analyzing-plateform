@@ -24,7 +24,53 @@
         "blocked_count": {
           "type": "integer",
           "minimum": 0,
-          "description": "阻断级 QC 拒收行数（§3.3）；明细进审计。"
+          "description": "阻断级 QC 拒收行数（§3.3）；逐行明细见 ImportRowRejected。"
+        }
+      }
+    },
+    "ImportRowRejected": {
+      "type": "object",
+      "required": [
+        "import_batch_id",
+        "line_no",
+        "reason_codes",
+        "rule_set_version",
+        "qc_reject_id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "import_batch_id": {
+          "type": "string",
+          "description": "导入批次 ID；与同批次 FormulaImported 一致。"
+        },
+        "line_no": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "批次内行号（从 1 起），与 QC 报告逐行明细对应。"
+        },
+        "candidate_id": {
+          "type": "string",
+          "description": "候选配方标识；导入行未携带时省略。"
+        },
+        "reason_codes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          },
+          "description": "命中的阻断级规则 ID（§3.3）。"
+        },
+        "rule_set_version": {
+          "type": "string",
+          "description": "规则集内容寻址指纹；随数据快照冻结（§7.1）。"
+        },
+        "qc_reject_id": {
+          "type": "string",
+          "format": "uuid",
+          "examples": [
+            "3f2a1b4c-5d6e-4f7a-8b9c-0d1e2f3a4b5c"
+          ],
+          "description": "失败样本库 qc_reject 行 ID。原始行与完整问题明细存于该行，事件只带标识与原因码（§3.3 负结果一等数据）。"
         }
       }
     },

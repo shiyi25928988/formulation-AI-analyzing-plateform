@@ -69,7 +69,9 @@ class DataImporter:
                 if self.store is not None:
                     reject = self.store.insert("qc_reject", {
                         "tenant_id": getattr(self.store, "tenant_id", None),
-                        "batch_id": batch_id, "line_no": line_no,
+                        # 列名对齐 003 DDL 的 import_batch_id（不是 batch_id）：
+                        # 行内的 row["batch_id"] 是**材料批次**，另一概念。
+                        "import_batch_id": batch_id, "line_no": line_no,
                         "candidate_id": qc.candidate_id,
                         "raw_row": dict(row), "reason_codes": rule_ids,
                         "problems": qc.problems("blocking"),
@@ -82,12 +84,28 @@ class DataImporter:
                     "rule_ids": rule_ids,
                     "reject_id": reject["id"] if reject else None,
                 })
+                # 导入行维度的阻断明细事件（R3.3 补录）。FormulaImported 只带
+                # 聚合 blocked_count，明细原先无事件可发；DataRejected 是
+                # experiment_id 维度的实验 QC 拒收，两者不可互换。
+                if emit and reject is not None:
+                    payload = {
+                        "import_batch_id": batch_id,
+                        "line_no": line_no,
+                        "reason_codes": rule_ids,
+                        "rule_set_version": self.rule_set.version,
+                        "qc_reject_id": reject["id"],
+                    }
+                    if qc.candidate_id is not None:
+                        payload["candidate_id"] = qc.candidate_id
+                    self.store.emit(
+                        "data-hub-svc", "ImportRowRejected", payload,
+                        event_id=f"IRR-{batch_id}-{line_no}")
                 continue
 
             qc_flag = "warn" if qc.level == "warning" else "pass"
             hints = [f for f in qc.findings if f.level == "hint"]
             if hints:
-                entry = {"batch_id": batch_id, "line_no": line_no,
+                entry = {"import_batch_id": batch_id, "line_no": line_no,
                          "candidate_id": qc.candidate_id,
                          "reasons": [f.message for f in hints]}
                 if self.store is not None:
