@@ -5,6 +5,25 @@
 
 ---
 
+## [R3.9 · active-learning-svc HTTP 层 + 事件总线接线] · 2026-12-07
+
+**主矛盾**：把 R3.8 的服务层接上传输面与共享事件流。无新迁移——`domain_event`（migration 003）与 `lineage_edge`（001）均已就位，缺的只是接线代码。
+
+### 新增
+
+- `active_learning/service.py` 追加：
+  - **HTTP 层**：`POST /recommend`（202 任务）、`GET /recommendations/{batch_id}`、`/healthz`；RFC 9457 错误（`problem()` 沿各服务惯例）；幂等重放走 `Idempotency-Replay` 响应头（响应体 additionalProperties=false 口径）；`make_server` / `main`（端口 8082，沿 experiment 装配惯例）
+  - **事件总线适配 `pg_event_sink(store, consumers=())`**：事件汇 → `PostgresStore.emit` → `domain_event`（§16.4 信封 + 审计哈希链；`build_envelope` 内含 publisher 归属 + `validate_payload` 双门禁，换通道不弱化）；`aggregate_id` = 推荐批次 id；写库成功后同事务喂 `consumers`——`main()` 接线 `LineageWriter.consume`，**推荐批次自动成 `recommended_by` 血缘边**
+- `active_learning/test_active_learning.py` 27 → 37 项；CI 十二套件 408 项（`--expect` 同步 398 → 408）
+
+### 关键立场
+
+- **门禁先于落库**：假存储测试以真实 `build_envelope` 校验——越界 publisher（如 `FormulaImported`）在 emit 第一步即抛 `ContractViolation`，不产生半写
+- **诚实失败**：`main()` 不装配 surrogate / pool_reader 替身——active_* 请求以 `ConfigurationError` 拒绝、推荐任务 failed + retryable，绝不返回看似合理的推荐
+- 事件投递沿 experiment 惯例（落库后同步消费）；outbox 解耦投递待接（替身清单如实记录）
+
+---
+
 ## [R3.8 · active-learning-svc 服务层：采集函数 + 批次去冗余 + 推荐发布] · 2026-12-07
 
 **主矛盾**：推荐闭环最后一环（服务层先行，HTTP 层待接）。`RecommendationIssued` 的目录 publisher 归 active-learning-svc，落地后推荐批次可经血缘规则（R3.6 `recommended_by`）自动成边。

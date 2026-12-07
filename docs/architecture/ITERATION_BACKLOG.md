@@ -99,18 +99,19 @@
 
 | R3.7 | 2026-12-07 | optimization-svc 可运行化：多目标 Pareto + 约束检查 | `optimization/` 三文件（pareto 纯函数核心 O(n²) 第一层前沿、不引入 NSGA-II / service ConstraintChecker 复用 ingest QC 引擎（FormulaSpec→FS-v1.0 行向量再判定；hint 不进响应——契约 severity 仅两档）+ ParetoService 三操作 + 任务态 + 幂等 + HTTP / 36 项测试）；**边界原则机械化**——predictor 注入端口缺失即拒绝构造（推理一律经 prediction-svc）；三类整点剔除（blocking 约束违规不占推理预算 / severe OOD / provenance 混版本与 skew）+ 全点剔除任务 failed；`max_evaluations` 严格计数；实测 DEFAULT_RULE_SET 对合法配方 hint 级无 blocking、温度规则 R-05 只有下限（工艺边界完整化属规则库扩展）； 无迁移无事件无 RLS 写入；CI 十一套件 371 项全过 | `6b669c3`、`fda579f` |
 | R3.8 | 2026-12-07 | active-learning-svc 服务层：采集函数 + 批次去冗余 + 推荐发布 | `active_learning/` 三文件（acquisition 四策略——active_ucb §17.2 口径自回放 UncertaintySamplingStrategy 移植（β=0.8，bagged std 做探索项的教训随实现固化）/ active_ei target_min 下界 EI / doe_latin 分层贪心 + 格占用平局裁决（无裁决实测漏层）/ doe_full_fractional maximin + select_diverse 去冗余；service 两操作 + 任务态 RB-YYYYMMDD-xxxxxxxx + 幂等 + 事件汇 / 27 项测试）；**severe OOD 披露而非剔除/拒答**（契约明文前端强制复核——与 prediction/optimization 语义相反）；**未校准不返 intervals**（interval schema 红线「宁缺毋假」，待接 prediction-svc 校准输出）；`RecommendationIssued` 双门禁（validate_payload + publisher 交叉检查）；候选池纪律 §17.2 陷阱三（pool_reader 注入）；ADR-04 skew 即拒；四端口注入（active_* 无 surrogate 拒绝构造，doe_* 冷启动可缺）；无迁移无 RLS 写入；CI 十二套件 398 项全过 | `d356ead`、`ef9d424` |
+| R3.9 | 2026-12-07 | active-learning-svc HTTP 层 + 事件总线接线 | HTTP 层（`POST /recommend` 202 + `GET /recommendations/{batch_id}` + `/healthz`，RFC 9457，幂等重放走 `Idempotency-Replay` 响应头，`make_server`/`main` 端口 8082 沿 experiment 装配惯例）+ `pg_event_sink(store, consumers=())` 事件总线适配（emit → `PostgresStore.emit` → `domain_event` §16.4 信封 + 审计哈希链，`build_envelope` 内含 publisher 归属 + validate_payload 双门禁，换通道不弱化；`aggregate_id` = 推荐批次 id；写库成功后同事务喂 `LineageWriter.consume`——**推荐批次自动成 `recommended_by` 血缘边**）；无新迁移（003 `domain_event` 与 001 `lineage_edge` 均已就位）；门禁先于落库（越界 publisher 不产生半写，测试以真实 `build_envelope` 校验）；`main()` 不装 surrogate/pool_reader 替身——诚实失败（ConfigurationError / task failed 不静默）；测试坑：HTTP 用例共用幂等键会 409 串扰，改每请求独立键；27→37 项；CI 十二套件 408 项全过 | 待回填 |
 
 ---
 
-## 6. 下一轮（R3.9）建议
+## 6. 下一轮（R3.10）建议
 
-> R3 首轮 B05、R3.1–R3.2 保留项、R3.3 data-hub-svc、R3.4 experiment-svc、R3.5 prediction-svc、R3.6 lineage_edge、R3.7 optimization-svc、R3.8 active-learning-svc 服务层均已交付（见 §5 迭代记录）；R2 验收汇总见 `docs/architecture/R2-ACCEPTANCE-SUMMARY.md` §7。
+> R3 首轮 B05、R3.1–R3.2 保留项、R3.3–R3.9（data-hub-svc / experiment-svc / prediction-svc / lineage_edge / optimization-svc / active-learning-svc 服务层 / HTTP 层与事件总线）均已交付（见 §5 迭代记录）；R2 验收汇总见 `docs/architecture/R2-ACCEPTANCE-SUMMARY.md` §7。
 
-**已完成**：B05；保留项 1/2/3/4/6 闭环（仅剩 5 替身口径替换，长期项）；可运行服务 4/9 完整（datahub/experiment/prediction/optimization）+ active-learning-svc **服务层**（HTTP 待接）+ §7.3 血缘写入与双向查询。**一期「推荐 → 实验 → 回写 → 重训」闭环的服务面已闭合**（active-learning 推荐批次待 emit 接线后经血缘规则自动成边）。
+**已完成**：B05；保留项 1/2/3/4/6 闭环（仅剩 5 替身口径替换，长期项）；可运行服务 5/9（datahub/experiment/prediction/optimization/active_learning——最后一项 surrogate/pool_reader 仍为端口替身，运行期诚实失败）+ §7.3 血缘写入（推荐批次已接线自动成边）。**一期「推荐 → 实验 → 回写 → 重训」闭环的服务面与传输面均已闭合。**
 
-**下一主矛盾**：**B08 前端启动**——data-hub + experiment + prediction + optimization 四条真实链路已可接，推荐闭环服务面闭合，工作台 / Pareto 图（F10）依赖的前沿端点已交付；前端接在真实 API 上才能倒逼契约与 API 形状收敛。或先补 active-learning HTTP 层（两操作薄映射）把第五条链路补全。
+**下一主矛盾**：**B08 前端启动**——data-hub + experiment + prediction + optimization + active-learning 五条真实链路可接，工作台 / Pareto 图（F10）依赖的端点全部就绪；前端接在真实 API 上倒逼契约收敛。或先做 active-learning 的 `surrogate`（LightGBM 适配器，接口已对齐回放代理）与 `pool_reader`（data-hub 候选集落表查询）接真——从「诚实失败」变「真推荐」。
 
-**其后**：`emit` 事件汇接入事件总线（`domain_event` 落库）→ `recommended_by`/`predicted_by` 血缘自动成边、B10 权限矩阵细表 + RLS 策略细表测试（P2；C/D/G/H/K/L 组断言可作回归底座）、B11 气隙离线包与三层回滚演练（P2）、B13 剩余的 import-linter 与 OpenAPI diff、推荐批次落表迁移（001 无对应表）。
+**其后**：B10 权限矩阵细表 + RLS 策略细表测试（P2；C/D/G/H/K/L 组断言可作回归底座）、B11 气隙离线包与三层回滚演练（P2）、B13 剩余的 import-linter 与 OpenAPI diff、事件投递 outbox 化（当前落库后同步消费）、推荐批次落表迁移。
 
 **R3 全程不做**：真实数据接入测试环境、多租户管理 UI、LIMS 对接、知识图谱、生成模型、GNN、私有 LLM。
 

@@ -10,7 +10,7 @@
 - Git（`.gitattributes` 已统一 LF，Windows 下无需额外配置）
 - 可选：Docker（跑 `db/migrations/verify/run_verify.sh` 用；CI 已内嵌 PG 16）
 
-## 测试基线（2026-12-07 复跑十二套件 398 项全过）
+## 测试基线（2026-12-07 复跑十二套件 408 项全过）
 
 | 套件 | 数量 | 运行方式（注意目录差异） |
 |---|---|---|
@@ -25,9 +25,9 @@
 | experiment | 41 | 仓库根：`python -m unittest discover -s experiment -q` |
 | prediction | 44 | 仓库根：`python -m unittest discover -s prediction -q` |
 | optimization | 36 | 仓库根：`python -m unittest discover -s optimization -q` |
-| active_learning | 27 | 仓库根：`python -m unittest discover -s active_learning -q` |
+| active_learning | 37 | 仓库根：`python -m unittest discover -s active_learning -q`（27 服务层 + 10 HTTP/事件总线） |
 
-**一键复跑全部**：`python .github/scripts/run_suites.py --expect 398`
+**一键复跑全部**：`python .github/scripts/run_suites.py --expect 408`
 （目录差异已固化在脚本里，不必再手工切目录）
 **迁移执行验证**：`bash db/migrations/verify/run_verify.sh`（需 Docker 或 `DATABASE_URL`；001–004 断言组 A–L 共 64 条 × 2 轮）
 
@@ -227,15 +227,19 @@ data-hub 历史配方版本 + MinIO；predictor HTTP 客户端无重试/熔断�
 **交付**：`active_learning/` 三文件（acquisition 四策略 + service 两操作 + 27 项测试）。
 **红线**：severe OOD 披露而非剔除（与 prediction/optimization 语义相反，契约明文）；未校准不返 intervals（interval schema 红线「宁缺毋假」）；`RecommendationIssued` 过运行时契约门禁 + publisher 交叉检查；候选池纪律（§17.2 陷阱三，pool_reader 注入）；ADR-04 skew 即拒。
 **采集函数**：active_ucb（§17.2 口径自回放移植，β=0.8）/ active_ei（target_min EI）/ doe_latin（分层贪心 + 占用平局裁决）/ doe_full_fractional（maximin）+ `select_diverse` 去冗余。
-**替身**：emit 事件汇 / pool_reader / HTTP 层 / 幂等跨实例 / 批次落表（001 无表）——见 `active_learning/README.md`。
+**替身**：emit 事件汇（R3.9 已接）/ pool_reader / 幂等跨实例 / 批次落表（001 无表）——见 `active_learning/README.md`。
 
-### 13. [ ] 下一轮接续点（R3.9 建议）
+### 13. [x] R3.9：active-learning-svc HTTP 层 + 事件总线（已交付，2026-12-07）
 
-- **active-learning-svc HTTP 层**（两操作薄映射，沿 datahub `problem()` 惯例）
-  或 **B08 前端启动**：data-hub + experiment + prediction + optimization 四链路
-  已可接，推荐闭环服务层已闭合（工作台 / Pareto 图 F10 依赖前沿端点）
-- **`lineage_edge` 接线 `recommended_by`**：active-learning `emit` 接入事件总线后，
-  推荐批次经 R3.6 血缘规则自动成边
+**交付**：HTTP 层（两操作 + healthz，RFC 9457，`Idempotency-Replay` 响应头，端口 8082）+ `pg_event_sink` 事件总线适配（`domain_event` §16.4 信封 + 哈希链；双门禁换通道不弱化）+ `main()` 接线 `LineageWriter.consume`——推荐批次自动成 `recommended_by` 血缘边。37 项测试（+10）。
+**立场**：门禁先于落库（越界 publisher 不产生半写）；`main()` 不装 surrogate/pool_reader 替身（诚实失败）；事件投递沿 experiment 同步消费惯例，outbox 待接。
+
+### 14. [ ] 下一轮接续点（R3.10 建议）
+
+- **B08 前端启动**：data-hub + experiment + prediction + optimization +
+  active-learning 五条链路全部可接（推荐闭环服务面 + 传输面均已闭合）
+- **`surrogate` / `pool_reader` 接真**：LightGBM 适配器（接口已对齐回放代理）
+  + data-hub 候选集落表查询——active-learning 从「诚实失败」变「真推荐」
 - **B10** 权限矩阵细表 + RLS 策略测试；**B11** 气隙离线包与三层回滚演练；
   **B13** 剩余（import-linter、OpenAPI diff）
 - **B12** 白皮书改写（卡客户基线确认）；**B14** 多材料体系配置化扩展验证（卡一期闭环）
