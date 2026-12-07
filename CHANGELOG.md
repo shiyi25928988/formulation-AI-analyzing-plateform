@@ -5,6 +5,30 @@
 
 ---
 
+## [R3.8 · active-learning-svc 服务层：采集函数 + 批次去冗余 + 推荐发布] · 2026-12-07
+
+**主矛盾**：推荐闭环最后一环（服务层先行，HTTP 层待接）。`RecommendationIssued` 的目录 publisher 归 active-learning-svc，落地后推荐批次可经血缘规则（R3.6 `recommended_by`）自动成边。
+
+### 新增
+
+- `active_learning/acquisition.py`：四策略——`active_ucb`（§17.2 已验证口径自回放 `UncertaintySamplingStrategy` 移植：利用归一 + novelty 探索，β=0.8；bagged std 做探索项的教训随实现固化）/ `active_ei`（target_min 下界口径 EI）/ `doe_latin`（逐维分层贪心 + 格占用平局裁决，无裁决实测漏层）/ `doe_full_fractional`（maximin 空间填充）；`select_diverse` 批次去冗余（§4.1 min_distance）
+- `active_learning/service.py`：`ActiveLearningService` 两操作 + 任务态（`TASK-*` / `RB-YYYYMMDD-xxxxxxxx`）+ 幂等 + 事件汇（`emit` 先过 `datahub.events.validate_payload` 运行时契约门禁 + publisher 交叉检查）
+- `active_learning/test_active_learning.py` 27 项；CI 十二套件 398 项（`--expect` 同步 371 → 398）
+
+### 关键立场
+
+- **severe OOD 披露而非剔除/拒答**：契约明文「推荐点必须披露 OOD 等级；severe 点由前端强制复核确认后才可进 REVIEWED」——与 prediction（拒答数值）、optimization（整点剔除）语义相反，主动学习只负责把不确定的点找出来
+- **未校准不返 intervals**：interval schema 红线「未校准模型不得返回本结构」→ surrogate 端口无 conformal 校准，候选一律不返（schema 可选），待接 prediction-svc 校准输出后再返——宁缺毋假
+- **候选池纪律（§17.2 陷阱三）**：`pool_reader` 注入端口，池由约束库在 T0 重建，服务只消费、不从结果反推
+- **四端口注入**：bundle（provenance 来源）/ surrogate（对齐回放 BaggedEnsemble 接口）/ pool_reader / ood；active_* 无 surrogate 即拒绝构造，doe_* 冷启动可缺
+- **`RecommendationIssued` 双门禁**：payload schema 运行时校验 + publisher 归属检查，越界/坏 payload 抛 `ContractViolation`
+
+### 替身清单
+
+`emit` 事件汇（进程内收集，总线/落库待接）、`pool_reader`（data-hub 候选集落表查询待接）、HTTP 层、幂等跨实例共享、推荐批次落表（001 无对应表，属后续迁移）——见 `active_learning/README.md`。
+
+---
+
 ## [R3.7 · optimization-svc 可运行化：多目标 Pareto + 约束检查] · 2026-12-07
 
 **主矛盾**：推荐闭环第一环。无迁移、无事件、无 RLS 写入；**边界原则机械化**——契约 `x-service-boundary`「不直接调模型，推理一律经 prediction-svc」落实为 predictor 构造注入端口，缺失即拒绝构造。

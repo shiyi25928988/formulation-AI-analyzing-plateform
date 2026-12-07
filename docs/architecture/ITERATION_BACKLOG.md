@@ -97,21 +97,20 @@
 
 | R3.6 | 2026-12-07 | lineage_edge 血缘写入：事件推导 + 双向查询 + 溯源完整率 | `datahub/lineage.py`（DERIVATIONS 五类事件 → 边、只消费契约 payload 真实字段；consume 事件消费式写边 + 先查后插幂等；record_snapshot_sources 冻结补录 derived_from——payload 不带来源行清单、只有冻结现场知道；trace 双向 BFS 环安全 + depth 截断；audit 溯源完整率三段必需边核对）；service import/freeze 就地消费 + 两个血缘只读 HTTP 端点；边方向约定「下游消费者 → 上游来源」单一导出两方向语义；无迁移（001 已有表 + 双向索引 + RLS）；40 项测试并入 datahub 套件（97）；CI 十套件 335 项全过；验收硬指标「溯源完整率 100%」从零代码变为可测 | `773a942`、`6ecbf5a` |
 
-| R3.7 | 2026-12-07 | optimization-svc 可运行化：多目标 Pareto + 约束检查 | `optimization/` 三文件（pareto 纯函数核心 O(n²) 第一层前沿、不引入 NSGA-II / service ConstraintChecker 复用 ingest QC 引擎（FormulaSpec→FS-v1.0 行向量再判定；hint 不进响应——契约 severity 仅两档）+ ParetoService 三操作 + 任务态 + 幂等 + HTTP / 36 项测试）；**边界原则机械化**——predictor 注入端口缺失即拒绝构造（推理一律经 prediction-svc）；三类整点剔除（blocking 约束违规不占推理预算 / severe OOD / provenance 混版本与 skew）+ 全点剔除任务 failed；`max_evaluations` 严格计数；实测 DEFAULT_RULE_SET 对合法配方 hint 级无 blocking、温度规则 R-05 只有下限（工艺边界完整化属规则库扩展）；无迁移无事件无 RLS 写入；CI 十一套件 371 项全过 | `6b669c3`、`fda579f` |
+| R3.7 | 2026-12-07 | optimization-svc 可运行化：多目标 Pareto + 约束检查 | `optimization/` 三文件（pareto 纯函数核心 O(n²) 第一层前沿、不引入 NSGA-II / service ConstraintChecker 复用 ingest QC 引擎（FormulaSpec→FS-v1.0 行向量再判定；hint 不进响应——契约 severity 仅两档）+ ParetoService 三操作 + 任务态 + 幂等 + HTTP / 36 项测试）；**边界原则机械化**——predictor 注入端口缺失即拒绝构造（推理一律经 prediction-svc）；三类整点剔除（blocking 约束违规不占推理预算 / severe OOD / provenance 混版本与 skew）+ 全点剔除任务 failed；`max_evaluations` 严格计数；实测 DEFAULT_RULE_SET 对合法配方 hint 级无 blocking、温度规则 R-05 只有下限（工艺边界完整化属规则库扩展）； 无迁移无事件无 RLS 写入；CI 十一套件 371 项全过 | `6b669c3`、`fda579f` |
+| R3.8 | 2026-12-07 | active-learning-svc 服务层：采集函数 + 批次去冗余 + 推荐发布 | `active_learning/` 三文件（acquisition 四策略——active_ucb §17.2 口径自回放 UncertaintySamplingStrategy 移植（β=0.8，bagged std 做探索项的教训随实现固化）/ active_ei target_min 下界 EI / doe_latin 分层贪心 + 格占用平局裁决（无裁决实测漏层）/ doe_full_fractional maximin + select_diverse 去冗余；service 两操作 + 任务态 RB-YYYYMMDD-xxxxxxxx + 幂等 + 事件汇 / 27 项测试）；**severe OOD 披露而非剔除/拒答**（契约明文前端强制复核——与 prediction/optimization 语义相反）；**未校准不返 intervals**（interval schema 红线「宁缺毋假」，待接 prediction-svc 校准输出）；`RecommendationIssued` 双门禁（validate_payload + publisher 交叉检查）；候选池纪律 §17.2 陷阱三（pool_reader 注入）；ADR-04 skew 即拒；四端口注入（active_* 无 surrogate 拒绝构造，doe_* 冷启动可缺）；无迁移无 RLS 写入；CI 十二套件 398 项全过 | 待回填 |
 
 ---
 
-## 6. 下一轮（R3.8）建议
+## 6. 下一轮（R3.9）建议
 
-> R3 首轮 B05、R3.1–R3.2 保留项、R3.3 data-hub-svc、R3.4 experiment-svc、R3.5 prediction-svc、R3.6 lineage_edge、R3.7 optimization-svc 均已交付（见 §5 迭代记录）；R2 验收汇总见 `docs/architecture/R2-ACCEPTANCE-SUMMARY.md` §7。
+> R3 首轮 B05、R3.1–R3.2 保留项、R3.3 data-hub-svc、R3.4 experiment-svc、R3.5 prediction-svc、R3.6 lineage_edge、R3.7 optimization-svc、R3.8 active-learning-svc 服务层均已交付（见 §5 迭代记录）；R2 验收汇总见 `docs/architecture/R2-ACCEPTANCE-SUMMARY.md` §7。
 
-**已完成**：B05；保留项 1/2/3/4/6 闭环（仅剩 5 替身口径替换，长期项）；可运行服务 **4/9**（`datahub/`、`experiment/`、`prediction/`、`optimization/`）+ §7.3 血缘写入与双向查询（验收硬指标「溯源完整率 100%」已可测）。
+**已完成**：B05；保留项 1/2/3/4/6 闭环（仅剩 5 替身口径替换，长期项）；可运行服务 4/9 完整（datahub/experiment/prediction/optimization）+ active-learning-svc **服务层**（HTTP 待接）+ §7.3 血缘写入与双向查询。**一期「推荐 → 实验 → 回写 → 重训」闭环的服务面已闭合**（active-learning 推荐批次待 emit 接线后经血缘规则自动成边）。
 
-**下一主矛盾**：推荐闭环最后一环——**active-learning-svc**（采集函数 EI/UCB，§17.2 已验证对 greedy 降 64.7%；`RecommendationIssued` 发布，publisher 归属见目录；复用 `prediction` 的 ModelBundle 注入与 `optimization` 的候选提议端口形态）。落地后推荐批次经血缘规则自动成边，一期「推荐 → 实验 → 回写 → 重训」闭环的服务面补齐。
+**下一主矛盾**：**B08 前端启动**——data-hub + experiment + prediction + optimization 四条真实链路已可接，推荐闭环服务面闭合，工作台 / Pareto 图（F10）依赖的前沿端点已交付；前端接在真实 API 上才能倒逼契约与 API 形状收敛。或先补 active-learning HTTP 层（两操作薄映射）把第五条链路补全。
 
-**B08 前端**：data-hub + experiment + prediction + optimization 四链路已可接（工作台 / Pareto 图 F10 依赖 R3.7 前沿端点）；建议推荐闭环闭合后启动。
-
-**其后**：B10 权限矩阵细表 + RLS 策略细表测试（P2；C/D/G/H/K/L 组断言可作回归底座）、B11 气隙离线包与三层回滚演练（P2）、B13 剩余的 import-linter 与 OpenAPI diff、血缘硬化项（单语句原子写入 + DB 级唯一索引、`predicted_by` 边待 prediction_log 落库）。
+**其后**：`emit` 事件汇接入事件总线（`domain_event` 落库）→ `recommended_by`/`predicted_by` 血缘自动成边、B10 权限矩阵细表 + RLS 策略细表测试（P2；C/D/G/H/K/L 组断言可作回归底座）、B11 气隙离线包与三层回滚演练（P2）、B13 剩余的 import-linter 与 OpenAPI diff、推荐批次落表迁移（001 无对应表）。
 
 **R3 全程不做**：真实数据接入测试环境、多租户管理 UI、LIMS 对接、知识图谱、生成模型、GNN、私有 LLM。
 
