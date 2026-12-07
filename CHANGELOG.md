@@ -5,6 +5,27 @@
 
 ---
 
+## [R3.7 · optimization-svc 可运行化：多目标 Pareto + 约束检查] · 2026-12-07
+
+**主矛盾**：推荐闭环第一环。无迁移、无事件、无 RLS 写入；**边界原则机械化**——契约 `x-service-boundary`「不直接调模型，推理一律经 prediction-svc」落实为 predictor 构造注入端口，缺失即拒绝构造。
+
+### 新增
+
+- `optimization/pareto.py`：纯函数核心——`dominates` / `nondominated_sort`（一期 O(n²) 第一层前沿，不引入 NSGA-II machinery）/ `rank_front`（达标数 → 首目标 → id）/ `evaluate_budget_cap`
+- `optimization/service.py`：`ConstraintChecker`（复用 ingest QC 引擎，FormulaSpec 先特征化为 FS-v1.0 行向量再判定）+ `ParetoService`（`POST /pareto/run` 异步任务态、`GET /pareto/runs/{run_id}/front`、`POST /constraints/check`、幂等、RFC 9457）+ HTTP
+- `optimization/test_optimization.py` 36 项；CI 十一套件 371 项（`--expect` 同步 335 → 371）
+
+### 关键立场
+
+- **severe OOD 整点剔除**：被拒答指标无 value，无法参与支配比较
+- **skew 即剔（ADR-04）**：评估返回 feature_set_version 与请求不符 → 整点剔除；全点剔除 → 任务 `failed`（failure.reason 无敏感数据 + retryable，中间产物语义保留）
+- **前沿 provenance 单对象且互一致**：混版本点剔除——前沿混版本无意义
+- **预算防高维退化（§5.3）**：`max_evaluations` 严格计数；约束过滤不占推理预算
+- **`hint` 不进约束响应**：契约 severity 枚举仅 blocking/warning，映射会虚增告警
+- 实测口径：DEFAULT_RULE_SET 对合法配方判 hint 级无 blocking；工艺温度规则 R-05 只有下限——「工艺边界」完整化属规则库扩展，不在本切片
+
+---
+
 ## [R3.6 · lineage_edge 血缘写入：事件推导 + 双向查询 + 溯源完整率] · 2026-12-07
 
 **主矛盾**：§7.3 血缘零代码，而验收硬指标「溯源完整率 100%」依赖它。纯代码切片——001 已有 `lineage_edge` 表 + 双向索引 + RLS 组，无需新迁移。

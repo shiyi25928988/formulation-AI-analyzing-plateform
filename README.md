@@ -8,7 +8,7 @@
 
 ## 当前状态
 
-> **R2 已收官**：核心表 DDL、离线回放框架、walking skeleton（三条 P0）、服务契约包（B04）、语义断言 + 金丝雀配方集（B06）、版本化特征工厂（B07）、训练 → 门禁 → 注册 → 灰度流水线与模型卡（B09）均已落地；验收见 [`docs/architecture/R2-ACCEPTANCE-SUMMARY.md`](docs/architecture/R2-ACCEPTANCE-SUMMARY.md)（通过，保留项如实记录）。R3 已落地 B05 数据导入 + QC 阻断级规则引擎，收口 R2 保留项 4/6（骨架正式门禁 + `model_registry` 单 schema），收口保留项 2/3（迁移实机执行验证 + CI 接入），并在 R3.3 / R3.4 / R3.5 交付 **data-hub-svc、experiment-svc、prediction-svc 三个可运行实现**（真 PostgreSQL + HTTP + 运行时契约门禁；prediction 为首个无状态推理服务），R3.6 落地 **`lineage_edge` 血缘写入与双向查询**（§7.3：事件推导 + 冻结补录 + 溯源完整率审计，验收硬指标「溯源完整率 100%」从零代码变为可测）。
+> **R2 已收官**：核心表 DDL、离线回放框架、walking skeleton（三条 P0）、服务契约包（B04）、语义断言 + 金丝雀配方集（B06）、版本化特征工厂（B07）、训练 → 门禁 → 注册 → 灰度流水线与模型卡（B09）均已落地；验收见 [`docs/architecture/R2-ACCEPTANCE-SUMMARY.md`](docs/architecture/R2-ACCEPTANCE-SUMMARY.md)（通过，保留项如实记录）。R3 已落地 B05 数据导入 + QC 阻断级规则引擎，收口 R2 保留项 4/6（骨架正式门禁 + `model_registry` 单 schema），收口保留项 2/3（迁移实机执行验证 + CI 接入），并在 R3.3 / R3.4 / R3.5 交付 **data-hub-svc、experiment-svc、prediction-svc 三个可运行实现**（真 PostgreSQL + HTTP + 运行时契约门禁；prediction 为首个无状态推理服务），R3.6 落地 **`lineage_edge` 血缘写入与双向查询**（§7.3：事件推导 + 冻结补录 + 溯源完整率审计，验收硬指标「溯源完整率 100%」从零代码变为可测），R3.7 落地 **optimization-svc**（多目标 Pareto + 约束检查，推理一律经 prediction-svc 注入端口——边界原则机械化）。
 
 | 项目 | 状态 |
 |---|---|
@@ -21,8 +21,8 @@
 | 静默失败防线 | **已落地**：`canary/`（语义断言五类 + 金丝雀集 v1.0 十二条合成配方；八类故障注入拦截率 100%；见 [`canary/README.md`](canary/README.md)） |
 | 特征单一来源 | **已落地**：`features/`（版本化特征工厂，训练与服务共用 transform，指纹入审计，变更走审批；见 [`features/README.md`](features/README.md)） |
 | 数据导入 / QC | **R3 首轮落地**：`ingest/`（声明式规则集 + 三路处置 + 失败样本库，规则版本随快照冻结；29 项测试全过；骨架步骤 1 已接正式引擎；见 [`ingest/README.md`](ingest/README.md)） |
-| 可运行服务 | **已落地三个**：`datahub/`（R3.3，data-hub-svc：真 PostgreSQL 存储适配 + 标准库 HTTP + 运行时契约门禁；57 项测试；见 [`datahub/README.md`](datahub/README.md)）；`experiment/`（R3.4，experiment-svc：九态状态机 + 状态日志 + 结果回写，白名单镜像 001 DDL 机械绑定；41 项测试；见 [`experiment/README.md`](experiment/README.md)）；`prediction/`（R3.5，prediction-svc：首个无状态推理服务——provenance 三元组必返、severe OOD 拒答、三档区间未校准显式标记；44 项测试；见 [`prediction/README.md`](prediction/README.md)）。R3.6 补齐 §7.3 血缘：`datahub/lineage.py` 事件推导写边 + 双向 BFS + 溯源完整率审计（40 项测试，并入 datahub 套件 97 项）。其余六服务仍只有契约 |
-| CI / 部署清单 | **已接入**：[`.github/workflows/ci.yml`](.github/workflows/ci.yml) 三 job（十套件 335 项 + 契约校验 / PG 16 迁移执行验证 A–L 断言 / 数据红线扫描）；B13 剩余 import-linter 与 OpenAPI diff 待建 |
+| 可运行服务 | **已落地三个**：`datahub/`（R3.3，data-hub-svc：真 PostgreSQL 存储适配 + 标准库 HTTP + 运行时契约门禁；57 项测试；见 [`datahub/README.md`](datahub/README.md)）；`experiment/`（R3.4，experiment-svc：九态状态机 + 状态日志 + 结果回写，白名单镜像 001 DDL 机械绑定；41 项测试；见 [`experiment/README.md`](experiment/README.md)）；`prediction/`（R3.5，prediction-svc：首个无状态推理服务——provenance 三元组必返、severe OOD 拒答、三档区间未校准显式标记；44 项测试；见 [`prediction/README.md`](prediction/README.md)）。R3.6 补齐 §7.3 血缘：`datahub/lineage.py` 事件推导写边 + 双向 BFS + 溯源完整率审计（40 项测试，并入 datahub 套件 97 项）。R3.7 落地 `optimization/`（optimization-svc：Pareto 非支配排序 + 约束检查 + 异步任务态，severe OOD 整点剔除、skew 即任务 failed、预算严格计数；36 项测试；见 [`optimization/README.md`](optimization/README.md)）。其余五服务仍只有契约 |
+| CI / 部署清单 | **已接入**：[`.github/workflows/ci.yml`](.github/workflows/ci.yml) 三 job（十一套件 371 项 + 契约校验 / PG 16 迁移执行验证 A–L 断言 / 数据红线扫描）；B13 剩余 import-linter 与 OpenAPI diff 待建 |
 
 ---
 
@@ -41,6 +41,7 @@
 | [`datahub/README.md`](datahub/README.md) | data-hub-svc 可运行实现（R3.3）：接真库暴露的五类问题、模块职责、RLS 与契约立场、替身清单 |
 | [`experiment/README.md`](experiment/README.md) | experiment-svc 可运行实现（R3.4）：九态白名单镜像绑定、004 揭示的缺口（state_log / priority / 保留字）、COMPLETED 结果回写约定与替身清单 |
 | §7.3 血缘（`datahub/lineage.py`，R3.6） | 事件推导规则表、边方向约定（下游→上游）、`record_snapshot_sources` 冻结补录、`audit()` 溯源完整率——见 [`datahub/README.md`](datahub/README.md) 血缘一节 |
+| [`optimization/README.md`](optimization/README.md) | optimization-svc 可运行实现（R3.7）：推理经 prediction-svc 的端口注入、severe OOD / skew / 混 provenance 三类整点剔除、约束检查复用 QC 引擎口径与替身清单 |
 | [`prediction/README.md`](prediction/README.md) | prediction-svc 可运行实现（R3.5）：契约红线逐条机械化落实表、FormulaSpec 特征化映射、校准降级口径与替身清单 |
 | [`packages/contracts/README.md`](packages/contracts/README.md) | 服务契约包（B04）：九服务 OpenAPI 3.1 + 事件目录/信封 schema + 校验器五类检查与红线口径速查 |
 | [`canary/README.md`](canary/README.md) | 语义断言 + 金丝雀配方集（B06）：断言类别与静默失败来源对照、金丝雀覆盖剖面、八类故障注入拦截证据与生产集成路径 |

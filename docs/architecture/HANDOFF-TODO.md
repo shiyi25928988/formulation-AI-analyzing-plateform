@@ -10,7 +10,7 @@
 - Git（`.gitattributes` 已统一 LF，Windows 下无需额外配置）
 - 可选：Docker（跑 `db/migrations/verify/run_verify.sh` 用；CI 已内嵌 PG 16）
 
-## 测试基线（2026-12-07 复跑十套件 335 项全过）
+## 测试基线（2026-12-07 复跑十一套件 371 项全过）
 
 | 套件 | 数量 | 运行方式（注意目录差异） |
 |---|---|---|
@@ -24,8 +24,9 @@
 | datahub | 97 | 仓库根：`python -m unittest discover -s datahub -q`（57 基础 + 40 血缘） |
 | experiment | 41 | 仓库根：`python -m unittest discover -s experiment -q` |
 | prediction | 44 | 仓库根：`python -m unittest discover -s prediction -q` |
+| optimization | 36 | 仓库根：`python -m unittest discover -s optimization -q` |
 
-**一键复跑全部**：`python .github/scripts/run_suites.py --expect 335`
+**一键复跑全部**：`python .github/scripts/run_suites.py --expect 371`
 （目录差异已固化在脚本里，不必再手工切目录）
 **迁移执行验证**：`bash db/migrations/verify/run_verify.sh`（需 Docker 或 `DATABASE_URL`；001–004 断言组 A–L 共 64 条 × 2 轮）
 
@@ -193,13 +194,40 @@ CI `migrations` job 持续守护。断言覆盖：24 表 / 10 枚举 / 20 表 FO
 事件订阅方回放 `domain_event` 后调用；`predicted_by`（预测→模型）边待 prediction_log
 落库后补推导规则。
 
-### 11. [ ] 下一轮接续点（R3.7 建议）
+### 11. [x] R3.7：optimization-svc 可运行化（已交付，2026-12-07）
 
-- **optimization-svc / active-learning-svc**：依赖 prediction 的推理底座（推荐
-  闭环的另外两环）；`RecommendationIssued` 事件 publisher 归 active-learning-svc；
-  落地后其推荐批次即可经血缘规则自动成边
-- **B08 前端**：data-hub + experiment + prediction 三条链路已可接（推荐闭环还差
-  optimization/active-learning）
+**主矛盾**：推荐闭环第一环。无迁移、无事件、无 RLS 写入；契约 `x-service-boundary`
+「不直接调模型，推理一律经 prediction-svc」机械化落实。
+
+**产出**：
+
+- `optimization/pareto.py`：纯函数核心（dominates / nondominated_sort /
+  rank_front / evaluate_budget_cap）；一期 O(n²) 第一层前沿，不引入 NSGA-II
+- `optimization/service.py`：`ConstraintChecker`（复用 ingest QC 引擎，
+  FormulaSpec → FS-v1.0 行向量再判定；hint 不进响应——契约 severity 枚举
+  仅两档）+ `ParetoService`（三操作 + 任务态 + 幂等）+ HTTP
+- **predictor 注入端口**：签名对齐 prediction-svc /predict 响应；缺失即拒绝
+  构造。`main()` 内置 prediction-svc HTTP 客户端默认装配
+- 三类整点剔除（各计数）：blocking 约束违规（不占推理预算）/ severe OOD /
+  provenance 混版本与 skew（feature_set_version 与请求不符，ADR-04）；
+  全点剔除 → 任务 failed（failure.reason + retryable）
+- `max_evaluations` 严格计数（§5.3 防高维退化）；预算非法 400
+- 36 项测试；CI 十一套件 371 项（--expect 335 → 371）
+
+**实测口径**：DEFAULT_RULE_SET 对合法配方判 hint 级无 blocking；工艺温度
+规则 R-05 只有下限——「工艺边界」完整化属规则库扩展，不在本切片。
+
+**遗留替身**：任务态/前沿进程内 dict（应入 batch 队列表）；同步执行（契约
+语义为分钟级异步搜索）；`max_runtime_s` 暂不强制；proposer 候选池待接
+data-hub 历史配方版本 + MinIO；predictor HTTP 客户端无重试/熔断。
+
+### 12. [ ] 下一轮接续点（R3.8 建议）
+
+- **active-learning-svc**：采集函数（EI/UCB，§17.2 已验证对 greedy 降 64.7%）
+  + `RecommendationIssued` 发布（publisher 归属 active-learning-svc）——推荐
+  闭环最后一环；落地后推荐批次经血缘规则自动成边
+- **B08 前端**：data-hub + experiment + prediction + optimization 四链路已可接；
+  建议推荐闭环闭合后启动（工作台 / Pareto 图 F10 依赖本次交付的前沿端点）
 - **B10** 权限矩阵细表 + RLS 策略测试；**B11** 气隙离线包与三层回滚演练；
   **B13** 剩余（import-linter、OpenAPI diff）
 - **B12** 白皮书改写（卡客户基线确认）；**B14** 多材料体系配置化扩展验证（卡一期闭环）

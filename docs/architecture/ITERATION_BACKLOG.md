@@ -97,19 +97,21 @@
 
 | R3.6 | 2026-12-07 | lineage_edge 血缘写入：事件推导 + 双向查询 + 溯源完整率 | `datahub/lineage.py`（DERIVATIONS 五类事件 → 边、只消费契约 payload 真实字段；consume 事件消费式写边 + 先查后插幂等；record_snapshot_sources 冻结补录 derived_from——payload 不带来源行清单、只有冻结现场知道；trace 双向 BFS 环安全 + depth 截断；audit 溯源完整率三段必需边核对）；service import/freeze 就地消费 + 两个血缘只读 HTTP 端点；边方向约定「下游消费者 → 上游来源」单一导出两方向语义；无迁移（001 已有表 + 双向索引 + RLS）；40 项测试并入 datahub 套件（97）；CI 十套件 335 项全过；验收硬指标「溯源完整率 100%」从零代码变为可测 | `773a942`、`6ecbf5a` |
 
+| R3.7 | 2026-12-07 | optimization-svc 可运行化：多目标 Pareto + 约束检查 | `optimization/` 三文件（pareto 纯函数核心 O(n²) 第一层前沿、不引入 NSGA-II / service ConstraintChecker 复用 ingest QC 引擎（FormulaSpec→FS-v1.0 行向量再判定；hint 不进响应——契约 severity 仅两档）+ ParetoService 三操作 + 任务态 + 幂等 + HTTP / 36 项测试）；**边界原则机械化**——predictor 注入端口缺失即拒绝构造（推理一律经 prediction-svc）；三类整点剔除（blocking 约束违规不占推理预算 / severe OOD / provenance 混版本与 skew）+ 全点剔除任务 failed；`max_evaluations` 严格计数；实测 DEFAULT_RULE_SET 对合法配方 hint 级无 blocking、温度规则 R-05 只有下限（工艺边界完整化属规则库扩展）；无迁移无事件无 RLS 写入；CI 十一套件 371 项全过 | 待回填 |
+
 ---
 
-## 6. 下一轮（R3.7）建议
+## 6. 下一轮（R3.8）建议
 
-> R3 首轮 B05、R3.1 保留项 4/6、R3.2 保留项 2/3、R3.3 data-hub-svc、R3.4 experiment-svc、R3.5 prediction-svc、R3.6 lineage_edge 血缘均已交付（见 §5 迭代记录）；R2 验收汇总见 `docs/architecture/R2-ACCEPTANCE-SUMMARY.md` §7。
+> R3 首轮 B05、R3.1–R3.2 保留项、R3.3 data-hub-svc、R3.4 experiment-svc、R3.5 prediction-svc、R3.6 lineage_edge、R3.7 optimization-svc 均已交付（见 §5 迭代记录）；R2 验收汇总见 `docs/architecture/R2-ACCEPTANCE-SUMMARY.md` §7。
 
-**已完成**：B05（数据导入 + QC 阻断级规则引擎）；保留项 4/6（骨架正式门禁 + `model_registry` 单 schema）；保留项 2/3（迁移实机执行验证 + CI 接入）——**R2 六项保留项中 1/2/3/4/6 已闭环，仅剩 5（替身口径替换，长期项）**；可运行服务 3/9（`datahub/`、`experiment/`、`prediction/`）+ §7.3 血缘写入与双向查询（验收硬指标「溯源完整率 100%」已可测）。
+**已完成**：B05；保留项 1/2/3/4/6 闭环（仅剩 5 替身口径替换，长期项）；可运行服务 **4/9**（`datahub/`、`experiment/`、`prediction/`、`optimization/`）+ §7.3 血缘写入与双向查询（验收硬指标「溯源完整率 100%」已可测）。
 
-**下一主矛盾**：**其余六个服务仍只有契约**。推荐闭环还差两环：**optimization-svc**（约束过滤 + 多目标推荐）与 **active-learning-svc**（采集函数 + `RecommendationIssued` 发布，publisher 归属见目录），二者可复用 `prediction` 的 ModelBundle 注入模式与回放框架已验证的采集策略（§17.2，对 greedy 降 64.7% 的证据在手）；落地后其推荐批次即经血缘规则自动成边。
+**下一主矛盾**：推荐闭环最后一环——**active-learning-svc**（采集函数 EI/UCB，§17.2 已验证对 greedy 降 64.7%；`RecommendationIssued` 发布，publisher 归属见目录；复用 `prediction` 的 ModelBundle 注入与 `optimization` 的候选提议端口形态）。落地后推荐批次经血缘规则自动成边，一期「推荐 → 实验 → 回写 → 重训」闭环的服务面补齐。
 
-**B08 前端**：data-hub + experiment + prediction 三条链路已可接；建议推荐闭环两服务落地后启动（工作台 / Pareto 图依赖推荐）。
+**B08 前端**：data-hub + experiment + prediction + optimization 四链路已可接（工作台 / Pareto 图 F10 依赖 R3.7 前沿端点）；建议推荐闭环闭合后启动。
 
-**其后**：B10 权限矩阵细表 + RLS 策略细表测试（P2；`db/migrations/verify/` 的 C/D/G/H/K/L 组断言可直接作回归底座）、B11 气隙离线包与三层回滚演练（P2）、B13 剩余的 import-linter 与 OpenAPI diff、血缘硬化项（单语句原子写入 + DB 级唯一索引、`predicted_by` 边待 prediction_log 落库）。
+**其后**：B10 权限矩阵细表 + RLS 策略细表测试（P2；C/D/G/H/K/L 组断言可作回归底座）、B11 气隙离线包与三层回滚演练（P2）、B13 剩余的 import-linter 与 OpenAPI diff、血缘硬化项（单语句原子写入 + DB 级唯一索引、`predicted_by` 边待 prediction_log 落库）。
 
 **R3 全程不做**：真实数据接入测试环境、多租户管理 UI、LIMS 对接、知识图谱、生成模型、GNN、私有 LLM。
 
