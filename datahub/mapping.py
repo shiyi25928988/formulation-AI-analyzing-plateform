@@ -139,6 +139,39 @@ TABLE_SPECS: dict[str, TableSpec] = {
         required=("experiment_id", "from_state", "to_state", "actor"),
         append_only=True,       # 004：状态日志不删不改，DDL 触发器兜底
     ),
+    # ---- 模型工件（005，R3.10：active-learning surrogate 接真）----
+    # payload 走 jsonb；checksum 由写入侧计算，读取侧复算比对。
+    "model_artifact": TableSpec(
+        columns=("id", "tenant_id", "model_version", "format", "payload",
+                 "checksum", "created_at"),
+        required=("model_version", "format", "payload", "checksum"),
+        jsonb=frozenset({"payload"}),
+        append_only=True,       # 005：工件版本不可变，DDL 触发器兜底
+    ),
+    # ---- 读侧登记（R3.10：RegistrySurrogate / DbPoolReader 用）----
+    # 真实 DDL 列口径（001 §9）；lifecycle/skeleton 的注册写入仍走各自
+    # 内存替身列名（保留项 5），登记在此不影响它们。
+    "model_registry": TableSpec(
+        columns=("id", "tenant_id", "model_type", "version", "feature_set_id",
+                 "dataset_snapshot_id", "metrics_json", "stage",
+                 "artifact_ref", "created_at"),
+        required=("model_type", "version", "feature_set_id",
+                  "dataset_snapshot_id", "artifact_ref"),
+        jsonb=frozenset({"metrics_json"}),
+        defaults={"stage": "registered", "metrics_json": {}},
+    ),
+    "doe_design": TableSpec(
+        columns=("id", "tenant_id", "project_id", "code", "method",
+                 "params_json", "created_at"),
+        required=("project_id", "code", "method"),
+        jsonb=frozenset({"params_json"}),
+        defaults={"params_json": {}},
+    ),
+    "feature_set": TableSpec(
+        columns=("id", "tenant_id", "version", "definition_hash",
+                 "generator_version", "created_at"),
+        required=("version", "definition_hash", "generator_version"),
+    ),
 }
 
 #: 003 的 domain_event 由 pg_store.emit 专用写入，不走通用 insert

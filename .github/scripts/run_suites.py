@@ -8,7 +8,7 @@
 用法：
     python .github/scripts/run_suites.py            # 全部
     python .github/scripts/run_suites.py skeleton   # 指定套件
-    python .github/scripts/run_suites.py --expect 408   # 断言总数（防测试被静默删掉）
+    python .github/scripts/run_suites.py --expect 424   # 断言总数（防测试被静默删掉）
 
 退出码：0 = 全通过；1 = 有套件失败或总数不符。
 零第三方依赖（仅标准库）。

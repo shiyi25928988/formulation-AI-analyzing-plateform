@@ -63,12 +63,17 @@ class ActiveLearningService:
                  pool_reader: Callable[[str], list[dict]] | None = None,
                  ood: EnvelopeOOD | None = None,
                  emit: Callable[[str, dict], None] | None = None,
-                 beta: float = acq.BETA_UCB):
+                 beta: float = acq.BETA_UCB,
+                 metrics_allowed: frozenset[str] | None = None):
         self.bundle = bundle
         self.surrogate = surrogate
         self.pool_reader = pool_reader
         self.ood = ood or EnvelopeOOD()          # 空包络 → 全 severe 披露
         self.beta = beta
+        # 装配指标绑定：surrogate 是单指标的（RegistrySurrogate 按 metric
+        # 加载），objective.metric 超出装配集即拒——否则不同指标会拿到
+        # 同一份预测（provenance 混淆）。None = 不限（服务层单测用假端口）。
+        self.metrics_allowed = metrics_allowed
         if emit is None:
             self._published: list[tuple[str, dict]] = []
             self.emit = self._collect
@@ -109,6 +114,11 @@ class ActiveLearningService:
             raise ValueError("objective 仅允许 {metric, target_min} 且必填")
         if not isinstance(obj["metric"], str) or not obj["metric"]:
             raise ValueError("objective.metric 必须是非空指标代码")
+        if self.metrics_allowed is not None \
+                and obj["metric"] not in self.metrics_allowed:
+            raise ValueError(
+                f"objective.metric {obj['metric']!r} 超出装配指标集 "
+                f"{sorted(self.metrics_allowed)}（surrogate 为单指标装配）")
         if not isinstance(obj["target_min"], (int, float)) \
                 or isinstance(obj["target_min"], bool):
             raise ValueError("objective.target_min 必须是数值")
@@ -441,6 +451,54 @@ def make_server(service: ActiveLearningService, *, host: str = "127.0.0.1",
     return ThreadingHTTPServer((host, port), BoundHandler)
 
 
+def assemble_service(store, model_version: str, metric: str, *,
+                     event_consumers: tuple = ()) -> ActiveLearningService:
+    """从真库装配 active-learning-svc（R3.10 接真；main 与单测共用）。
+
+    * ``bundle`` —— model_registry 行真实构造（version / feature_set_version /
+      dataset_snapshot_id / registry_id = 行 id），provenance 三元组如实；
+    * ``surrogate`` —— RegistrySurrogate（model_artifact 工件加载 + checksum
+      复算 + stage 守卫），``predict`` / ``predict_std`` / ``X_fit`` 端口齐备；
+    * ``pool_reader`` —— DbPoolReader（``doe:{code}`` → doe_design 候选池）；
+    * ``emit`` —— pg_event_sink（domain_event 落库 + consumers 同事务消费，
+      main 接血缘成边）。
+
+    装配失败（模型不存在 / stage 守卫 / 工件损坏 / 指标缺失）抛
+    ``ConfigurationError``——拒绝启动，不带病运行。
+    """
+    from .surrogate import DbPoolReader, RegistrySurrogate
+
+    surrogate = RegistrySurrogate(store, model_version, metric)
+    row = surrogate.registry_row
+    bundle = ModelBundle(
+        model_version=model_version,
+        feature_set_version=_feature_set_version_of(store,
+                                                    row["feature_set_id"]),
+        dataset_snapshot_id=row["dataset_snapshot_id"],
+        registry_id=row["id"],
+        metrics={})
+    return ActiveLearningService(
+        bundle, surrogate=surrogate,
+        pool_reader=DbPoolReader(store),
+        emit=pg_event_sink(store, consumers=event_consumers),
+        metrics_allowed=frozenset({metric}))
+
+
+def _feature_set_version_of(store, feature_set_id: str) -> str:
+    """feature_set_id → FS-vX.Y（feature_set 表版本列）。
+
+    model_registry 存的是 uuid 外键，契约 provenance 要 FS-vX.Y 字符串；
+    缺失即 ConfigurationError（不猜版本——provenance 红线不容猜测）。
+    """
+    from .surrogate import ConfigurationError
+    rows = store.where("feature_set", id=feature_set_id)
+    if not rows:
+        raise ConfigurationError(
+            f"feature_set/{feature_set_id} 不存在——provenance 缺"
+            " feature_set_version，拒绝装配")
+    return rows[0]["version"]
+
+
 def main() -> int:                            # pragma: no cover - 手工入口
     import argparse
     import os
@@ -450,6 +508,10 @@ def main() -> int:                            # pragma: no cover - 手工入口
     parser = argparse.ArgumentParser(description="active-learning-svc")
     parser.add_argument("--dsn", default=os.environ.get("DATABASE_URL", ""))
     parser.add_argument("--tenant", default="T-0001")
+    parser.add_argument("--model-version", required=True,
+                        help="M-vX.Y.Z：model_registry 中可上服务的版本")
+    parser.add_argument("--metric", required=True,
+                        help="装配指标（surrogate 单指标绑定）")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8082)
     args = parser.parse_args()
@@ -459,18 +521,12 @@ def main() -> int:                            # pragma: no cover - 手工入口
         return 2
     store = PostgresStore.connect(args.dsn, tenant_code=args.tenant)
     # 事件总线接线：emit -> domain_event（契约门禁在 emit 内）-> 血缘成边
-    sink = pg_event_sink(store, consumers=(LineageWriter(store).consume,))
-    # 端口替身（装配期诚实声明，运行期任务 failed 不静默）：
-    #   bundle 指向未加载的模型工件；surrogate / pool_reader 未注入，
-    #   active_* 与推荐请求将分别以 ConfigurationError / task failed 拒绝。
-    bundle = ModelBundle(model_version="M-v0.0.0",
-                         feature_set_version="FS-v0.0",
-                         dataset_snapshot_id="SNP-00000000-00000000",
-                         registry_id="unloaded", metrics={})
-    svc = ActiveLearningService(bundle, emit=sink)
+    svc = assemble_service(
+        store, args.model_version, args.metric,
+        event_consumers=(LineageWriter(store).consume,))
     srv = make_server(svc, host=args.host, port=args.port)
-    print(f"active-learning-svc listening on {args.host}:{args.port}",
-          flush=True)
+    print(f"active-learning-svc listening on {args.host}:{args.port} "
+          f"(model={args.model_version}, metric={args.metric})", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

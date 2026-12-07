@@ -512,5 +512,272 @@ class TestHttpRecommend(unittest.TestCase):
         self.assertTrue(payload["recommendation_batch_id"].startswith("RB-"))
 
 
+class TestTreeEnsembleArtifact(unittest.TestCase):
+    """TreeEnsemble：与回放代理语义等价 + 工件往返 + checksum。"""
+
+    X = [[float(i % 7) * 0.5, float(i % 3), float(i) * 0.1] for i in range(24)]
+    Y = [0.3 * x[0] + 0.1 * x[1] + (i % 2) * 0.05
+         for i, x in enumerate(X)]
+
+    def _fit(self):
+        from active_learning.surrogate import TreeEnsemble
+        return TreeEnsemble(n_trees=12, seed=7).fit(self.X, self.Y)
+
+    def test_semantics_match_replay_ensemble(self):
+        # 等价性钉住：同 seed 同输入逐位一致（回放背书的前提）
+        from tests.replay.surrogate import BaggedEnsemble
+        ref = BaggedEnsemble(n_trees=12, seed=7).fit(self.X, self.Y)
+        mine = self._fit()
+        probe = [[0.5, 1.0, 0.7], [2.0, 0.0, 1.5], [3.0, 2.0, 0.1]]
+        for x in probe:
+            self.assertEqual(mine.predict(x), ref.predict(x))
+            self.assertEqual(mine.predict_std(x), ref.predict_std(x))
+
+    def test_artifact_roundtrip_preserves_predictions(self):
+        from active_learning.surrogate import TreeEnsemble
+        ens = self._fit()
+        payload = ens.to_artifact()
+        blob = json.dumps(payload, sort_keys=True)
+        restored = TreeEnsemble.from_artifact(json.loads(blob))
+        probe = [[1.5, 2.0, 0.3], [0.0, 1.0, 2.0]]
+        for x in probe:
+            self.assertEqual(restored.predict(x), ens.predict(x))
+            self.assertEqual(restored.predict_std(x), ens.predict_std(x))
+        self.assertEqual(restored.X_fit, ens.X_fit)
+
+    def test_untrained_artifact_rejected(self):
+        from active_learning.surrogate import ArtifactError, TreeEnsemble
+        with self.assertRaises(ArtifactError):
+            TreeEnsemble.from_artifact({"format":
+                                        "bagged-ensemble-json/1",
+                                        "trees": []})
+
+
+class TestArtifactStore(unittest.TestCase):
+    """save/load_artifact：幂等拒绝重发 + checksum 复算。"""
+
+    def _store(self):
+        from experiment.test_experiment import FakeStore
+        return FakeStore()
+
+    def _payload(self):
+        from active_learning.surrogate import ARTIFACT_FORMAT, TreeEnsemble
+        ens = TreeEnsemble(n_trees=4, seed=1).fit([[0.0], [1.0], [2.0]],
+                                                  [0.1, 0.2, 0.3])
+        return {"format": ARTIFACT_FORMAT,
+                "metrics": {"tg_like": ens.to_artifact()}}
+
+    def test_save_load_roundtrip_and_immutability(self):
+        from active_learning.surrogate import (load_artifact, save_artifact,
+                                               TreeEnsemble)
+        store = self._store()
+        save_artifact(store, "M-v1.0.0", self._payload())
+        payload, checksum = load_artifact(store, "M-v1.0.0")
+        self.assertEqual(payload["metrics"]["tg_like"]["seed"], 1)
+        # 版本不可变：同版本重发拒绝（append-only）
+        with self.assertRaises(Exception):
+            save_artifact(store, "M-v1.0.0", self._payload())
+        # 加载可用
+        ens = TreeEnsemble.from_artifact(payload["metrics"]["tg_like"])
+        self.assertEqual(ens.predict([0.5]), ens.predict([0.5]))
+
+    def test_checksum_mismatch_rejected(self):
+        from active_learning.surrogate import (ArtifactError, load_artifact,
+                                               save_artifact)
+        store = self._store()
+        save_artifact(store, "M-v2.0.0", self._payload())
+        store.tables["model_artifact"][0]["checksum"] = "0" * 64
+        with self.assertRaises(ArtifactError):
+            load_artifact(store, "M-v2.0.0")
+
+    def test_missing_artifact(self):
+        from active_learning.surrogate import ArtifactError, load_artifact
+        with self.assertRaises(ArtifactError):
+            load_artifact(self._store(), "M-v9.9.9")
+
+
+class TestRegistrySurrogate(unittest.TestCase):
+    """真 DDL 口径的注册表加载 + 三重守卫。"""
+
+    def _store(self):
+        from experiment.test_experiment import FakeStore
+        store = FakeStore()
+        fs = store.insert("feature_set", {"version": "FS-v1.0",
+                                          "definition_hash": "h",
+                                          "generator_version": "gv"})
+        store._fs_id = fs["id"]                 # registry 外键用真实 id
+        store.insert("doe_design", {"project_id": "P-1", "code": "LHS-001",
+                                    "method": "LHS",
+                                    "params_json": {"candidates":
+                                                    make_pool(6)}})
+        return store
+
+    def _register(self, store, version="M-v1.0.0",
+                  stage="production", ref="db://model_artifact/M-v1.0.0"):
+        store.insert("model_registry", {
+            "model_type": "lgbm_multitask",
+            "version": version, "feature_set_id": store._fs_id,
+            "dataset_snapshot_id": "SNP-20261207-deadbeef",
+            "metrics_json": {}, "stage": stage, "artifact_ref": ref,
+        })
+
+    def _save(self, store, version="M-v1.0.0"):
+        from active_learning.surrogate import ARTIFACT_FORMAT, TreeEnsemble, \
+            save_artifact
+        ens = TreeEnsemble(n_trees=6, seed=3).fit(
+            [[float(i), float(i % 3)] for i in range(12)],
+            [0.2 * i for i in range(12)])
+        save_artifact(store, version, {
+            "format": ARTIFACT_FORMAT,
+            "metrics": {"tg_like": ens.to_artifact()}})
+
+    def test_load_and_predict_port_complete(self):
+        from active_learning.surrogate import RegistrySurrogate
+        store = self._store()
+        self._save(store)
+        self._register(store)
+        s = RegistrySurrogate(store, "M-v1.0.0", "tg_like")
+        x = [1.0, 1.0]
+        self.assertIsInstance(s.predict(x), float)
+        self.assertIsInstance(s.predict_std(x), float)
+        self.assertTrue(s.X_fit)
+        self.assertEqual(s.registry_row["version"], "M-v1.0.0")
+
+    def test_deprecated_stage_refuses(self):
+        from active_learning.surrogate import ConfigurationError, \
+            RegistrySurrogate
+        store = self._store()
+        self._save(store)
+        self._register(store, stage="deprecated")
+        with self.assertRaises(ConfigurationError):
+            RegistrySurrogate(store, "M-v1.0.0", "tg_like")
+
+    def test_minio_ref_refuses(self):
+        from active_learning.surrogate import ConfigurationError, \
+            RegistrySurrogate
+        store = self._store()
+        self._save(store)
+        self._register(store, ref="minio://artifacts/M-v1.0.0.pkl")
+        with self.assertRaises(ConfigurationError):
+            RegistrySurrogate(store, "M-v1.0.0", "tg_like")
+
+    def test_unknown_metric_refuses(self):
+        from active_learning.surrogate import ConfigurationError, \
+            RegistrySurrogate
+        store = self._store()
+        self._save(store)
+        self._register(store)
+        with self.assertRaises(ConfigurationError):
+            RegistrySurrogate(store, "M-v1.0.0", "lap_shear_like")
+
+
+class TestDbPoolReader(unittest.TestCase):
+    def _store(self):
+        from experiment.test_experiment import FakeStore
+        store = FakeStore()
+        store.insert("doe_design", {"project_id": "P-1", "code": "LHS-001",
+                                    "method": "LHS",
+                                    "params_json": {"candidates":
+                                                    make_pool(5)}})
+        return store
+
+    def test_doe_ref_reads_candidates(self):
+        from active_learning.surrogate import DbPoolReader
+        pool = DbPoolReader(self._store())("doe:LHS-001")
+        self.assertEqual(len(pool), 5)
+        self.assertIn("formula", pool[0])
+
+    def test_ref_protocol_and_missing_rows(self):
+        from active_learning.surrogate import DbPoolReader
+        r = DbPoolReader(self._store())
+        with self.assertRaises(ValueError):
+            r("minio://pools/x.json")
+        with self.assertRaises(ValueError):
+            r("doe:")
+        with self.assertRaises(LookupError):
+            r("doe:NOPE")
+
+    def test_malformed_candidates_rejected(self):
+        from active_learning.surrogate import DbPoolReader
+        store = self._store()
+        row = store.where("doe_design", code="LHS-001")[0]
+        store.update("doe_design", row["id"], {"params_json": {
+            "candidates": [{"candidate_id": "C-1", "x": [1.0]}]}})  # 缺 formula
+        with self.assertRaises(ValueError):
+            DbPoolReader(store)("doe:LHS-001")
+
+
+class TestAssembleService(unittest.TestCase):
+    """assemble_service：真库装配的端到端（假存储驱动的全链路）。"""
+
+    def _setup(self):
+        from active_learning.service import assemble_service
+        from active_learning.surrogate import TreeEnsemble
+        store = TestRegistrySurrogate._store(self)
+        # TreeEnsemble 训练并落工件（与回放代理逐位等价，等价性单独钉住）
+        X = [[float(i), float(i % 3)] for i in range(16)]
+        Y = [0.2 * i + (i % 3) * 0.1 for i in range(16)]
+        ens = TreeEnsemble(n_trees=8, seed=5).fit(X, Y)
+        from active_learning.surrogate import ARTIFACT_FORMAT, save_artifact
+        save_artifact(store, "M-v1.0.0", {
+            "format": ARTIFACT_FORMAT,
+            "metrics": {"tg_like": ens.to_artifact()}})
+        store.insert("model_registry", {
+            "model_type": "lgbm_multitask",
+            "version": "M-v1.0.0", "feature_set_id": store._fs_id,
+            "dataset_snapshot_id": "SNP-20261207-deadbeef",
+            "metrics_json": {}, "stage": "production",
+            "artifact_ref": "db://model_artifact/M-v1.0.0"})
+        svc = assemble_service(store, "M-v1.0.0", "tg_like")
+        return svc
+
+    def test_end_to_end_recommend_via_real_ports(self):
+        svc = self._setup()
+        store = svc.pool_reader.store
+        status, task = svc.recommend(body(
+                    candidate_pool_ref="doe:LHS-001"))
+        self.assertEqual(status, 202)
+        self.assertEqual(task["status"], "succeeded")
+        bid = task["result_ref"].split(":", 1)[1]
+        code, rec = svc.get_recommendations(bid)
+        self.assertEqual(code, 200)
+        # provenance 来自 model_registry 真实行（registry_id = uuid 主键）
+        reg = svc.surrogate.registry_row
+        self.assertEqual(rec["provenance"]["registry_id"], reg["id"])
+        self.assertEqual(rec["provenance"]["model_version"], "M-v1.0.0")
+        self.assertEqual(rec["provenance"]["feature_set_version"], "FS-v1.0")
+        self.assertEqual(rec["provenance"]["dataset_snapshot_id"],
+                         "SNP-20261207-deadbeef")
+        # 事件已落事件总线（RecommendationIssued 过契约门禁，FakeStore.emit 记录）
+        self.assertTrue(any(e["type"] == "RecommendationIssued"
+                            for e in store.emitted))
+
+    def test_metric_outside_assembly_rejected(self):
+        svc = self._setup()
+        with self.assertRaises(ValueError):
+            svc.recommend(body(
+                candidate_pool_ref="doe:LHS-001",
+                objective={"metric": "lap_shear_like", "target_min": 1.0}))
+
+    def test_missing_feature_set_refuses_assembly(self):
+        from active_learning.service import assemble_service
+        from active_learning.surrogate import ConfigurationError, \
+            TreeEnsemble, save_artifact
+        store = TestRegistrySurrogate._store(self)
+        store.tables["feature_set"] = []           # provenance 无法构造
+        ens = TreeEnsemble(n_trees=4, seed=1).fit([[0.0], [1.0]], [0.1, 0.2])
+        save_artifact(store, "M-v3.0.0", {
+            "format": "bagged-ensemble-json/1",
+            "metrics": {"tg_like": ens.to_artifact()}})
+        store.insert("model_registry", {
+            "model_type": "x", "version": "M-v3.0.0",
+            "feature_set_id": "fs-gone",
+            "dataset_snapshot_id": "SNP-20261207-deadbeef",
+            "metrics_json": {}, "stage": "production",
+            "artifact_ref": "db://model_artifact/M-v3.0.0"})
+        with self.assertRaises(ConfigurationError):
+            assemble_service(store, "M-v3.0.0", "tg_like")
+
+
 if __name__ == "__main__":
     unittest.main()

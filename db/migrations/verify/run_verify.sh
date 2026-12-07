@@ -96,6 +96,18 @@ run_file "$HERE/004_assertions.sql"
 step "断言 K+L（004 RLS 隔离 / 角色权限）"
 run_file "$HERE/004_rls_assertions.sql"
 
+step "up 005_model_artifact"
+run_file "$MIG/005_model_artifact.sql"
+
+step "断言 M（005 结构口径 / 追加写 / 唯一性 / checksum）"
+run_file "$HERE/005_assertions.sql"
+
+step "断言 N+O（005 RLS 隔离 / 角色权限）"
+run_file "$HERE/005_rls_assertions.sql"
+
+step "down 005_model_artifact"
+run_file "$MIG/005_model_artifact.down.sql"
+
 step "down 004_experiment_state_log"
 run_file "$MIG/004_experiment_state_log.down.sql"
 
@@ -157,5 +169,14 @@ run_file "$HERE/004_assertions.sql"
 
 step "二次 up 后重跑断言 K+L"
 run_file "$HERE/004_rls_assertions.sql"
+
+step "二次 up 005_model_artifact"
+run_file "$MIG/005_model_artifact.sql"
+
+step "二次 up 后重跑断言 M"
+run_file "$HERE/005_assertions.sql"
+
+step "二次 up 后重跑断言 N+O"
+run_file "$HERE/005_rls_assertions.sql"
 
 printf '\n\033[32mMIGRATION VERIFY OK（up -> 断言 -> down -> up -> 断言）\033[0m\n'
