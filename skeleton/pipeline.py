@@ -2,7 +2,7 @@
 """§18.2 十步 walking skeleton 的端到端链路实现（合成数据，零第三方依赖）。
 
 与架构的对应：
-  步骤 1  导入 + 阻断级 QC           → §7.1 质量规则（阻断级语义替身）
+  步骤 1  导入 + 阻断级 QC           → §7.1 / B05 正式规则引擎（三路处置）
   步骤 2  版本化快照 + 单位归一       → §3.5 dataset_snapshot（T0 语义）
   步骤 3  特征工厂固定 feature_set_version → §5.1 / ADR-04
   步骤 4  双指标训练 + conformal 校准 → §5.2（代理模型替身，接口不变）
@@ -30,6 +30,9 @@ if _ROOT not in sys.path:
 from tests.replay import synthetic as world          # noqa: E402  合成世界单一来源
 from tests.replay.surrogate import BaggedEnsemble    # noqa: E402  代理模型替身
 from features import factory as ffactory             # noqa: E402  特征单一来源（B07）
+from ingest import (                                 # noqa: E402  B05：QC 单一来源
+    DEFAULT_RULE_SET, DataImporter, blocking_problems,
+)
 from skeleton.store import (                         # noqa: E402
     INTERVAL_LEVELS, StoreError,
 )
@@ -57,27 +60,11 @@ METRICS = {
 }
 
 
-# ---- 阻断级 QC 规则（§7.1 的合成替身；命中即拒收，不进主数据） ----------------
+# ---- 阻断级 QC（B05 单一来源：ingest 规则引擎，§3.3 / §7.1） ----------------
 
 def qc_check_row(row: dict) -> list[str]:
-    """返回阻断原因列表；空列表 = 通过。红线：阻断级不静默放行。"""
-    problems = []
-    x = row.get("x")
-    if x is None or len(x) != len(world.FEATURE_NAMES):
-        problems.append("schema: feature vector malformed")
-        return problems
-    if any(v is None for v in x):
-        problems.append("missing: null feature value")
-        return problems
-    if any(v < 0 for v in x):
-        problems.append("domain: negative component / process value")
-    if x[4] < world.ACTIVATION_TEMP_MIN:
-        problems.append("process: cure_temp below activation window")
-    if x[0] <= 0:
-        problems.append("domain: resin_eq_ratio must be positive")
-    if x[5] < 1.0:
-        problems.append("process: cure_time below minimum")
-    return problems
+    """兼容旧签名：返回阻断原因列表；空列表 = 通过。红线：阻断级不静默放行。"""
+    return blocking_problems(row, DEFAULT_RULE_SET)
 
 
 def _quantile(sorted_vals: list[float], level: float) -> float:
@@ -90,10 +77,13 @@ def _quantile(sorted_vals: list[float], level: float) -> float:
 
 
 class SkeletonPipeline:
-    def __init__(self, store, seed: int = 7):
+    def __init__(self, store, seed: int = 7, rule_set=None):
         self.store = store
         self.rng = random.Random(seed)
         self.seed = seed
+        # B05：QC 规则集可配置（默认 §3.3 三级口径）；版本随快照冻结。
+        self.qc_rule_set = rule_set or DEFAULT_RULE_SET
+        self.qc_report = None
         self.model = {}                   # metric_code -> BaggedEnsemble
         self.calib = {}                   # metric_code -> {level: half_width}
         self.eval_rows = None             # 固定评估集（门禁可比性）
@@ -110,18 +100,23 @@ class SkeletonPipeline:
     # ---- 步骤 1：导入 + 阻断级 QC -----------------------------------------
 
     def step1_import(self, raw_rows: list[dict]) -> dict:
-        accepted, blocked = [], []
-        for row in raw_rows:
-            problems = qc_check_row(row)
-            if problems:
-                blocked.append({"candidate_id": row.get("id"), "problems": problems})
-                continue
+        """B05 正式导入链路：规则集判定 → 三路处置 → 主数据落位 + QC 报告。"""
+        importer = DataImporter(self.store, rule_set=self.qc_rule_set,
+                                project_id=self.store.project_id)
+        imported = importer.import_rows(raw_rows, batch_id=f"IMP-{self.seed}",
+                                        event_id=f"IMP-{self.seed}")
+        self.qc_report = imported.report
+        accepted = []
+        for item in imported.accepted:
+            row = item["row"]
             f = self.store.insert("formula", {
                 "tenant_id": self.store.tenant_id, "code": f"F-{row['id']}"})
             fv = self.store.insert("formula_version", {
                 "tenant_id": self.store.tenant_id, "formula_id": f["id"],
                 "version": 1, "candidate_id": row["id"], "x": row["x"],
                 "measured": row.get("measured", {}),
+                "qc_flag": item["qc_flag"],
+                "qc_report_ref": item["qc_report_ref"],
             })
             # 组分（phr 类）与工艺条件分表落位（§3 领域模型语义）
             names = world.FEATURE_NAMES
@@ -136,13 +131,13 @@ class SkeletonPipeline:
                     "formula_version_id": fv["id"], "name": name,
                     "value": row["x"][i]})
             accepted.append(fv)
-        self.store.emit("data-hub-svc", "FormulaImported",
-                        {"accepted": len(accepted), "blocked": len(blocked),
-                         "blocked_detail": blocked},
-                        event_id=f"IMP-{self.seed}")
         self.store.emit("data-hub-svc", "FormulaVersionCreated",
                         {"count": len(accepted)}, event_id=f"FVC-{self.seed}")
-        return {"accepted": accepted, "blocked": blocked}
+        return {"accepted": accepted, "blocked": imported.blocked,
+                "warnings": imported.warnings,
+                "review_queue": imported.review_queue,
+                "qc_report": imported.report.to_dict(),
+                "rule_set_version": self.qc_rule_set.version}
 
     # ---- 步骤 2：版本化快照 + 单位归一 -------------------------------------
 
@@ -155,6 +150,9 @@ class SkeletonPipeline:
                 "phr": "as-recorded (already normalized, DECIMAL(12,4))",
                 "temp": "degC", "time": "h", "rh": "%"},
             "n_rows": len(rows),
+            # B05：规则版本与 QC 报告随快照冻结（§7.1），训练可复现。
+            "qc_rule_set_version": self.qc_rule_set.version,
+            "qc_report_ref": self.qc_report.batch_id if self.qc_report else None,
         })
         self.snapshot_id = snap["id"]
         self.store.emit("data-hub-svc", "DatasetSnapshotFrozen",
