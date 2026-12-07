@@ -10,7 +10,7 @@
 - Git（`.gitattributes` 已统一 LF，Windows 下无需额外配置）
 - 可选：Docker（跑 `db/migrations/verify/run_verify.sh` 用；CI 已内嵌 PG 16）
 
-## 测试基线（2026-12-07 复跑九套件 251 项全过）
+## 测试基线（2026-12-07 复跑十套件 295 项全过）
 
 | 套件 | 数量 | 运行方式（注意目录差异） |
 |---|---|---|
@@ -23,8 +23,9 @@
 | ingest | 29 | 仓库根：`python -m unittest discover -s ingest -q` |
 | datahub | 57 | 仓库根：`python -m unittest discover -s datahub -q` |
 | experiment | 41 | 仓库根：`python -m unittest discover -s experiment -q` |
+| prediction | 44 | 仓库根：`python -m unittest discover -s prediction -q` |
 
-**一键复跑全部**：`python .github/scripts/run_suites.py --expect 251`
+**一键复跑全部**：`python .github/scripts/run_suites.py --expect 295`
 （目录差异已固化在脚本里，不必再手工切目录）
 **迁移执行验证**：`bash db/migrations/verify/run_verify.sh`（需 Docker 或 `DATABASE_URL`；001–004 断言组 A–L 共 64 条 × 2 轮）
 
@@ -142,15 +143,39 @@ CI `migrations` job 持续守护。断言覆盖：24 表 / 10 枚举 / 20 表 FO
 **遗留替身**：质量判定引擎接入待 data-hub QC 链路补齐；幂等键表进程内内存；
 `recommendation_batch_id` 按 uuid 直存（批次 code 解析待补）。
 
-### 9. [ ] 下一轮接续点（R3.5 建议）
+### 9. [x] R3.5：prediction-svc 可运行化（已交付，2026-12-07）
 
-- **prediction-svc 可运行化**（provenance 三元组必返是契约红线；severe OOD 拒答
-  不返回数值；单配方同步 + 批量异步任务）
+**主矛盾**：验证无状态推理服务的契约形态——无迁移、无事件、无 RLS，红线全压在响应结构上。
+
+**产出**：
+
+- `prediction/` 四文件：`featurize`（FormulaSpec → FS-v1.0 八维，role 铺开 +
+  工艺换算，与 data-hub 导入侧共享口径）/ `ood`（包络两级处置，未装配一律 severe）/
+  `service`（ModelBundle 注入 + 三操作 + HTTP）/ 44 项测试
+- CI：十套件 295 项（--expect 同步 251 → 295）
+
+**契约红线机械化落实**（每条都有测试钉住）：
+
+1. provenance 三元组必返 + pattern 正则断言
+2. 三档区间必返，未校准档 `calibrated=false` 显式标记（关校准只改标记不省略结构）
+3. severe OOD 拒答：value/intervals/explanation 整体缺省；advisory 强制 `advisory_only`
+4. OOD 不可关闭；explain 可降级 deferred；错误响应不携带任何预测结果
+5. training-serving skew：特征集版本不一致装配即拒（ADR-04）
+6. 幂等重放标记走响应头 `Idempotency-Replay`（PredictResponse additionalProperties=false）
+
+**遗留替身**：模型工件从 model_registry + MinIO 加载（现构造注入）；OOD 生产检测器
+（§5.3）；解释器 shap-group；candidate_set_ref 走本地文件（MinIO 待接）；
+批量任务同步执行（应入 batch 队列）。
+
+### 10. [ ] 下一轮接续点（R3.6 建议）
+
+- **optimization-svc / active-learning-svc**：依赖 prediction 的推理底座（推荐
+  闭环的另外两环）；`RecommendationIssued` 事件 publisher 归 active-learning-svc
 - **`lineage_edge` 血缘写入**（§7.3）：验收硬指标「溯源完整率 100%」依赖它，目前零代码
-- **B08 前端**：data-hub + experiment 两条链路已可接，建议 prediction 落地后启动
-- **B10** 权限矩阵细表 + RLS 策略测试：C/D/G/H/K/L 组断言已把 RLS 与三角色行为
-  基线固定，可作回归底座
-- **B11** 气隙离线包与三层回滚演练；**B13** 剩余（import-linter、OpenAPI diff）
+- **B08 前端**：data-hub + experiment + prediction 三条链路已可接（推荐闭环还差
+  optimization/active-learning）
+- **B10** 权限矩阵细表 + RLS 策略测试；**B11** 气隙离线包与三层回滚演练；
+  **B13** 剩余（import-linter、OpenAPI diff）
 - **B12** 白皮书改写（卡客户基线确认）；**B14** 多材料体系配置化扩展验证（卡一期闭环）
 
 ## 提交与协作惯例（不可协商）

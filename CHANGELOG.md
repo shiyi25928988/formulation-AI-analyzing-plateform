@@ -5,6 +5,39 @@
 
 ---
 
+## [R3.5 · prediction-svc 可运行化：首个无状态推理服务] · 2026-12-07
+
+**主矛盾**：沿「契约 → 可运行」切片落地第三个服务，验证**无状态推理服务**的契约形态——无迁移、无事件、无 RLS，红线全部压在响应结构上。
+
+### 新增
+
+- `prediction/` 四文件：`featurize`（契约 `FormulaSpec` → FS-v1.0 八维原始向量，按 role 铺开 + 工艺换算，与 data-hub 导入侧共享口径）、`ood`（包络两级处置，与骨架同一判据抽为可注入组件，未装配包络一律 severe 宁拒不猜）、`service`（`ModelBundle`/`MetricModel` 工件注入 + `/predict` 同步 + `/predict/batch` 异步替身 + `/tasks` 查询 + 标准库 HTTP）、44 项测试
+- CI：十套件 295 项（`--expect` 同步 251 → 295）
+
+### 契约红线的机械化落实
+
+- **provenance 三元组必返**：每个响应带 model_version / feature_set_version / dataset_snapshot_id / served_at / registry_id，pattern 正则断言（M-vX.Y.Z / FS-vX.Y / SNP-YYYYMMDD-xxxxxxxx）
+- **不确定性必返**：返回数值时三档区间齐全；未校准档 `calibrated=false` 显式标记（关校准开关只改标记、不省略结构——契约明文）
+- **severe OOD 拒答**：value/intervals/explanation 整体缺省（键不出现）；`semantic_check_prediction` 逐条断言
+- **advisory 强制 `advisory_only=true`**；**OOD 不可关闭**（`ood_check=false` 仍返 ood_level）
+- **explain 可降级**：不可用 → `deferred`，不阻塞推理
+- **training-serving skew 装配即拒**：模型特征集版本 ≠ 工厂版本拒绝启动（ADR-04）
+- **错误响应不携带任何预测结果**（契约明文）；幂等重放标记走响应头 `Idempotency-Replay`（PredictResponse additionalProperties=false，不能塞体字段）
+
+### 设计决策
+
+- `FormulaSpec.post_cure`（布尔）→ `post_cure_c` 特征（150.0/0.0）固定换算——契约布尔口径与特征温度口径的差异显式化，不静默
+- 校准降级：档位样本不足回落最宽已校准档 × 1.5 并标 `calibrated=false`；无任何已校准档回落 residual_std
+- 服务侧特征化映射（role → 维度）与 data-hub 导入侧共享，双侧同批改动
+
+### 验证
+
+- 十套件 **295 项全过**（prediction 44）
+- 契约校验器 PASS；数据红线扫描通过（115 受控文件）
+
+
+---
+
 ## [R3.4 · experiment-svc 可运行化：九态状态机 + 状态日志 + 结果回写] · 2026-12-07
 
 **主矛盾**：沿 R3.3 验证过的「契约 → 可运行」切片落地第二个服务。对契约与接真库暴露的缺口继续做实。

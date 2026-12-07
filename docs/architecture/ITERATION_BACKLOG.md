@@ -89,6 +89,7 @@
 | R3.2 | 2026-12-07 | R2 保留项 2/3 收口：迁移实机执行验证 + CI 接入 | `db/migrations/verify/`（`run_verify.sh` + A/B、C/D 两份断言 SQL + README）：`up → 断言 → down → up → 断言` 全绿（PG 16.14，22 项行为断言 × 2 轮 + down 干净检查，退出码 0）；**执行验证揪出两处静态校验漏掉的真实缺陷**——① `calib_stat.window` 撞 PostgreSQL 保留字，`CREATE TABLE` 直接语法报错（001 此前根本无法在真实库执行），改名 `window_label` 并同步 F01/F02 详设；② `001.down.sql` 的 `REVOKE ON SCHEMA app` 排在 `DROP SCHEMA app` 之后导致回滚必失败，权限撤销前移。CI：`.github/workflows/ci.yml` 三 job（`suites` 七套件 + 契约校验 / `migrations` PG 16 执行验证 / `redline` 数据红线扫描）；`.github/scripts/run_suites.py` 固化 canary 与 contracts 的目录差异并带 `--expect 153` 防测试被静默删减；`.github/scripts/check_redline.py` 扫描数据/权重/密钥扩展名与迁移脚本凭据字面量；七套件 153 项全过 | `dfcac1c`、`4ae5934` |
 | R3.3 | 2026-12-07 | data-hub-svc 可运行化：真 PostgreSQL + HTTP + 运行时契约门禁 | migration 003（`domain_event` 信封与哈希链、`quality_rule` 补 `expression`/`scope_json` 并更名 `rule_id`/`message`、`qc_reject` 追加写、`qc_review_queue`）；`datahub/` 六文件（mapping / events / pg_store / rule_repo / service / 57 项测试）；契约补录 `ImportRowRejected`；修 8 处运行时契约违规（校验器只校验契约文件、不校验代码发出的 payload）；ID 口径全面对齐契约（`M-vX.Y.Z` / `SNP-YYYYMMDD-xxxxxxxx` / uuid）；规则集指纹改按 `rule_id` 排序（落表后行序不保证，原实现会让「规则版本随快照冻结」失效）；八套件 210 项 + 迁移 97 项断言全过 | `306aa21`、`b97c773` |
 | R3.4 | 2026-12-07 | experiment-svc 可运行化：九态状态机 + 状态日志 + 结果回写 | migration 004（`experiment_state_log` 追加写状态日志 + RLS + 最小授权；`experiment` 补 `priority` 列——契约字段无处可放的同类缺口第三次出现）；`db/migrations/verify/` 新增 I/J/K/L 组 14 条断言；`experiment/` 三文件（machine 白名单镜像 001 DDL 机械绑定 / service 三操作 + HTTP / 41 项测试）；与 `datahub` 共享 `pg_store` 与表注册表；只发 `ExperimentCompleted`（目录 publisher 口径），`DataAccepted`/`DataRejected` 归 QC 侧不越界；执行验证揪出 **`ALTER DEFAULT PRIVILEGES` 给新表自动带 UPDATE/DELETE、显式 GRANT 压不掉默认授权**，追加写最小授权必须显式 REVOKE（L3 断言）；契约字段名 `at` 是 PG 保留字 → 库列 `logged_at`；九套件 251 项 + 迁移断言 A–L 64 条 × 2 轮全过 | `91653e6`、`44e4737` |
+| R3.5 | 2026-12-07 | prediction-svc 可运行化：首个无状态推理服务 | `prediction/` 四文件（featurize FormulaSpec→FS-v1.0 八维特征化、与 data-hub 导入侧共享口径 / ood 包络两级处置、未装配一律 severe / service ModelBundle 注入 + 三操作 + HTTP / 44 项测试）；契约红线逐条机械化落实——provenance 三元组必返 + pattern 断言、三档区间必返且未校准档 `calibrated=false` 显式标记、severe OOD 拒答（键整体缺省）、advisory 强制标记、OOD 不可关闭、explain 可降级 deferred、错误响应不带预测结果、特征集版本不一致装配即拒（ADR-04）；无迁移无事件无 RLS——无状态形态的验证；CI 十套件 295 项全过 | 待回填 |
 
 **R1 具体完成**：4+1 视图矩阵与进程/开发/场景视图；超时预算与三条关键时序；10 项 FMEA 与 AI 静默失败防护；四级降级、事件目录与强弱一致边界；离线回放验证方法、故障注入与 go/no-go 检查单；代码依赖方向、walking skeleton、RLS 落地、扩展-收缩迁移、fitness function、RACI。**未改变** v2.0 的任何架构立场与 MVP 范围。
 
@@ -96,17 +97,17 @@
 
 ---
 
-## 6. 下一轮（R3.5）建议
+## 6. 下一轮（R3.6）建议
 
-> R3 首轮 B05、R3.1 保留项 4/6、R3.2 保留项 2/3、R3.3 data-hub-svc、R3.4 experiment-svc 均已交付（见 §5 迭代记录）；R2 验收汇总见 `docs/architecture/R2-ACCEPTANCE-SUMMARY.md` §7。
+> R3 首轮 B05、R3.1 保留项 4/6、R3.2 保留项 2/3、R3.3 data-hub-svc、R3.4 experiment-svc、R3.5 prediction-svc 均已交付（见 §5 迭代记录）；R2 验收汇总见 `docs/architecture/R2-ACCEPTANCE-SUMMARY.md` §7。
 
-**已完成**：B05（数据导入 + QC 阻断级规则引擎）；保留项 4/6（骨架正式门禁 + `model_registry` 单 schema）；保留项 2/3（迁移实机执行验证 + CI 接入）——**R2 六项保留项中 1/2/3/4/6 已闭环，仅剩 5（替身口径替换，长期项）**；R3.3 交付 `datahub/`、R3.4 交付 `experiment/`（真 PostgreSQL + HTTP + 运行时契约门禁）。
+**已完成**：B05（数据导入 + QC 阻断级规则引擎）；保留项 4/6（骨架正式门禁 + `model_registry` 单 schema）；保留项 2/3（迁移实机执行验证 + CI 接入）——**R2 六项保留项中 1/2/3/4/6 已闭环，仅剩 5（替身口径替换，长期项）**；R3.3 交付 `datahub/`、R3.4 交付 `experiment/`、R3.5 交付 `prediction/`（首个无状态推理服务）。
 
-**下一主矛盾**：**其余七个服务仍只有契约**。沿已验证的「契约 → 可运行」切片推进 **prediction-svc**（provenance 三元组必返是契约红线；severe OOD 拒答不返回数值；带解释在线预测 2s P95，explain 可降级 deferred；单配方同步 + 批量异步任务），其后 optimization-svc / active-learning-svc（依赖 prediction 的推理底座）。
+**下一主矛盾**：**其余六个服务仍只有契约**。推荐闭环还差两环：**optimization-svc**（约束过滤 + 多目标推荐）与 **active-learning-svc**（采集函数 + `RecommendationIssued` 发布，publisher 归属见目录），二者可复用 `prediction` 的 ModelBundle 注入模式与回放框架已验证的采集策略（§17.2，对 greedy 降 64.7% 的证据在手）。
 
-**B08 前端**：data-hub 与 experiment 两条链路已可接；建议 prediction 落地后启动（推荐闭环需要 prediction）。
+**B08 前端**：data-hub + experiment + prediction 三条链路已可接；建议推荐闭环两服务落地后启动（工作台 / Pareto 图依赖推荐）。
 
-**其后**：`lineage_edge` 血缘写入（§7.3，验收硬指标「溯源完整率 100%」依赖它，目前零代码）、B10 权限矩阵细表 + RLS 策略细表测试（P2；`db/migrations/verify/` 的 C/D/G/H/K/L 组断言已把 RLS 与三组角色行为基线固定，可直接作回归底座）、B11 气隙离线包与三层回滚演练（P2）、B13 剩余的 import-linter 与 OpenAPI diff。
+**其后**：`lineage_edge` 血缘写入（§7.3，验收硬指标「溯源完整率 100%」依赖它，目前零代码）、B10 权限矩阵细表 + RLS 策略细表测试（P2；`db/migrations/verify/` 的 C/D/G/H/K/L 组断言可直接作回归底座）、B11 气隙离线包与三层回滚演练（P2）、B13 剩余的 import-linter 与 OpenAPI diff。
 
 **R3 全程不做**：真实数据接入测试环境、多租户管理 UI、LIMS 对接、知识图谱、生成模型、GNN、私有 LLM。
 
