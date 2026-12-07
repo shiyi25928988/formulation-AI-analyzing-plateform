@@ -10,7 +10,7 @@
 - Git（`.gitattributes` 已统一 LF，Windows 下无需额外配置）
 - 可选：Docker（跑 `db/migrations/verify/run_verify.sh` 用；CI 已内嵌 PG 16）
 
-## 测试基线（2026-12-07 复跑十二套件 408 项全过）
+## 测试基线（2026-12-07 复跑十二套件 424 项全过）
 
 | 套件 | 数量 | 运行方式（注意目录差异） |
 |---|---|---|
@@ -25,11 +25,11 @@
 | experiment | 41 | 仓库根：`python -m unittest discover -s experiment -q` |
 | prediction | 44 | 仓库根：`python -m unittest discover -s prediction -q` |
 | optimization | 36 | 仓库根：`python -m unittest discover -s optimization -q` |
-| active_learning | 37 | 仓库根：`python -m unittest discover -s active_learning -q`（27 服务层 + 10 HTTP/事件总线） |
+| active_learning | 53 | 仓库根：`python -m unittest discover -s active_learning -q`（27 服务层 + 10 HTTP/事件总线 + 16 surrogate/pool 接真） |
 
-**一键复跑全部**：`python .github/scripts/run_suites.py --expect 408`
+**一键复跑全部**：`python .github/scripts/run_suites.py --expect 424`
 （目录差异已固化在脚本里，不必再手工切目录）
-**迁移执行验证**：`bash db/migrations/verify/run_verify.sh`（需 Docker 或 `DATABASE_URL`；001–004 断言组 A–L 共 64 条 × 2 轮）
+**迁移执行验证**：`bash db/migrations/verify/run_verify.sh`（需 Docker 或 `DATABASE_URL`；001–005 断言组 A–O 共 77 条 × 2 轮）
 
 ## TODO
 
@@ -234,12 +234,25 @@ data-hub 历史配方版本 + MinIO；predictor HTTP 客户端无重试/熔断�
 **交付**：HTTP 层（两操作 + healthz，RFC 9457，`Idempotency-Replay` 响应头，端口 8082）+ `pg_event_sink` 事件总线适配（`domain_event` §16.4 信封 + 哈希链；双门禁换通道不弱化）+ `main()` 接线 `LineageWriter.consume`——推荐批次自动成 `recommended_by` 血缘边。37 项测试（+10）。
 **立场**：门禁先于落库（越界 publisher 不产生半写）；`main()` 不装 surrogate/pool_reader 替身（诚实失败）；事件投递沿 experiment 同步消费惯例，outbox 待接。
 
-### 14. [ ] 下一轮接续点（R3.10 建议）
+### 14. [x] R3.10：active-learning 接真（已交付，2026-12-07）
+
+**交付**：migration 005 `model_artifact`（append-only 工件存储 + checksum 复算）+
+`active_learning/surrogate.py`（`TreeEnsemble` 与回放逐位等价、`save_artifact`/
+`load_artifact`、`RegistrySurrogate` 真DDL口径 + stage/ref/指标三重守卫、
+`DbPoolReader` `doe:` 候选池）+ `assemble_service` 真库装配（bundle 从
+registry 行构造，provenance 不容猜测）+ `metrics_allowed` 装配指标绑定。
+53 项测试（+16）；迁移断言 A–O 77 条 × 2 轮全绿。
+**立场**：stage/ref/checksum 三重门禁，任一不过拒载；训练侧落 `save_artifact`
+未接（lifecycle 注册仍内存替身列口径，保留项 5）；append-only 表无清理段
+（superuser 也被拦，跨轮靠 down 重建）。
+
+### 15. [ ] 下一轮接续点（R3.11 建议）
 
 - **B08 前端启动**：data-hub + experiment + prediction + optimization +
-  active-learning 五条链路全部可接（推荐闭环服务面 + 传输面均已闭合）
-- **`surrogate` / `pool_reader` 接真**：LightGBM 适配器（接口已对齐回放代理）
-  + data-hub 候选集落表查询——active-learning 从「诚实失败」变「真推荐」
+  active-learning 五条链路全部可接；推荐闭环服务面 + 传输面 + 数据面均已闭合
+- **训练侧落工件**：skeleton/lifecycle 注册链路接 `save_artifact`（同切片顺带
+  处理 lifecycle 替身列口径 → 真 DDL 口径，即保留项 5 的一部分）
+- **约束库 T0 重建落表**：`doe_design.params_json.candidates` 的写入端
 - **B10** 权限矩阵细表 + RLS 策略测试；**B11** 气隙离线包与三层回滚演练；
   **B13** 剩余（import-linter、OpenAPI diff）
 - **B12** 白皮书改写（卡客户基线确认）；**B14** 多材料体系配置化扩展验证（卡一期闭环）

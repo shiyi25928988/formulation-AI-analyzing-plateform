@@ -13,8 +13,8 @@
 ## 验证（DoD：可无错执行并回滚）
 
 **状态（2026-12-07）**：**执行验证已通过**——`up → 断言 → down → up → 断言` 全链路绿灯，
-PostgreSQL 16.14（`pgvector/pgvector:pg16`）；断言组 A–L 共 64 条（001/002 的 29 条 +
-003 的 21 条 + 004 的 14 条，含 RLS 与角色权限），× 2 轮 + down 干净检查。
+PostgreSQL 16.14（`pgvector/pgvector:pg16`）；断言组 A–O 共 77 条（001/002 的 29 条 +
+003 的 21 条 + 004 的 14 条 + 005 的 13 条，含 RLS 与角色权限），× 2 轮 + down 干净检查。
 复现命令：
 
 ```bash
@@ -93,3 +93,24 @@ CI 中由 `.github/workflows/ci.yml` 的 `migrations` job 以 `postgres:16-alpin
 自动带上 SELECT/INSERT/UPDATE/DELETE，显式 `GRANT SELECT, INSERT` 压不掉默认
 授权——追加写表最小授权必须显式 `REVOKE UPDATE, DELETE FROM adhe_app_rw`。
 权限缺失报 `insufficient_privilege`，比触发器异常更早暴露误用。
+
+## 005_model_artifact.sql（R3.10）
+
+**目的**：active-learning surrogate 接真——`model_registry.artifact_ref` 的
+MinIO 引用在一期无法解析（对象存储未接），模型工件在库里无处可放，
+`RegistrySurrogate` 无法从注册表加载模型。补一块**数据库内工件存储**：
+`model_artifact`（payload = 可反序列化的树集成 JSON，checksum = 规范化
+JSON 的 sha256），`artifact_ref` 以 `db://model_artifact/<model_version>`
+指向本表；MinIO 接通后工件外移，本表整体下线走 down 迁移。
+
+**设计要点**：
+1. **append-only**（`reject_mutation` 触发器）：模型工件版本不可变——重训
+   产生新 model_version，同版本重发即拒绝（应用层 `save_artifact` 先查后插 +
+   DDL `(tenant_id, model_version)` UNIQUE 双保险）。
+2. **checksum 必须复算**：加载侧（`load_artifact`）对 payload 重算规范化
+   sha256 与库内比对，不匹配即拒载——防静默损坏。
+3. **授权沿 004 教训**：显式 `REVOKE UPDATE, DELETE FROM adhe_app_rw`（001 的
+   `ALTER DEFAULT PRIVILEGES` 会给新表自动带上全量权限）。
+4. **验证断言的教训**：append-only 表**没有清理段**——superuser 也被
+   `reject_mutation` 拦截，DELETE 夹具行会直接报错；跨轮由 down 005 整表
+   重建保证无残留（断言组 M/N/O 共 13 条 × 2 轮全绿）。

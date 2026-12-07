@@ -5,6 +5,30 @@
 
 ---
 
+## [R3.10 · active-learning 接真：模型工件存储 + 注册表加载 + 候选池落表读取] · 2026-12-07
+
+**主矛盾**：active-learning 的两个核心端口（surrogate / pool_reader）此前是必配替身——运行期「诚实失败」而非真推荐。本切片把两者接到真库。
+
+### 新增
+
+- **migration 005 `model_artifact`**：append-only 工件存储（`payload` 树集成 JSON + `checksum` = 规范化 JSON 的 sha256；`UNIQUE(tenant_id, model_version)`；RLS + 显式 REVOKE 默认权限——沿 004 教训）。`model_registry.artifact_ref` 以 `db://model_artifact/<version>` 指向本表；MinIO 接通后工件外移，本表走 down 下线
+- **`active_learning/surrogate.py`**：
+  - `TreeEnsemble`：与回放 `BaggedEnsemble` 同算法（**同 seed 同输入逐位一致，等价测试钉住**）；`to_artifact` / `from_artifact` JSON 往返
+  - `save_artifact` / `load_artifact`：落表 + **checksum 加载侧复算**（不匹配拒载，防静默损坏）；同版本重发拒绝（版本不可变）
+  - `RegistrySurrogate`：真 DDL 口径（version/stage/artifact_ref）→ stage 守卫（deprecated 拒载）→ ref 协议守卫（非 `db://` 拒绝，MinIO 待接）→ 指标存在性守卫
+  - `DbPoolReader`：`doe:{code}` → `doe_design.params_json.candidates`（约束库 T0 重建落表的读取端；形状校验）
+- **`assemble_service(store, model_version, metric)`**：main 与单测共用的真库装配——bundle 从 registry 行构造（`feature_set_version` 经 `feature_set` 表解析，缺失拒绝——provenance 不容猜测）；`metrics_allowed` 装配指标绑定（单指标 surrogate，越界指标 400，防 provenance 混淆）
+- 测试 37 → 53 项；CI 十二套件 424 项（`--expect` 同步 408 → 424）；迁移断言组 A–O 共 77 条 × 2 轮全绿（005 新增 M/N/O 13 条）
+
+### 关键立场与实测发现
+
+- **门禁三重**：stage 守卫（版本生命周期）→ ref 协议守卫（`db://`）→ checksum 复算——任一不过拒载，绝不带着可疑工件上服务
+- **训练侧落工件未接**：`save_artifact` API 就绪，skeleton/lifecycle 注册链路仍走内存替身列口径（保留项 5 方向），本切片不动
+- **验证教训**：append-only 表不能写清理段——superuser 也被 `reject_mutation` 拦截，DELETE 夹具行直接报错；跨轮由 down 005 整表重建保证无残留
+- **口径修正**：R3.8 README 曾记「001 无 recommendation 表」有误——表存在（candidates_json/scores_json/model_version/state），落表属批次语义对齐，非加表
+
+---
+
 ## [R3.9 · active-learning-svc HTTP 层 + 事件总线接线] · 2026-12-07
 
 **主矛盾**：把 R3.8 的服务层接上传输面与共享事件流。无新迁移——`domain_event`（migration 003）与 `lineage_edge`（001）均已就位，缺的只是接线代码。

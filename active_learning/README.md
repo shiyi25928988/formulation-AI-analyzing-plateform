@@ -1,4 +1,4 @@
-# active-learning-svc（R3.8 服务层 + R3.9 HTTP 层与事件总线）
+# active-learning-svc（R3.8 服务层 + R3.9 HTTP/事件总线 + R3.10 surrogate/pool 接真）
 
 信息增益采集 + 下一批实验点推荐（§4.1）。契约：`packages/contracts/openapi/active-learning-svc.json`
 （两操作：`POST /recommend` 异步任务、`GET /recommendations/{batch_id}`）；
@@ -41,8 +41,9 @@
 | 文件 | 职责 |
 |---|---|
 | `acquisition.py` | 四策略 + 去冗余（纯函数，无 I/O） |
-| `service.py` | 端口注入 + 两操作 + 任务态 + 幂等 + 事件汇；R3.9 追加 `pg_event_sink`（事件总线）+ HTTP 层（Handler / make_server / main，端口 8082） |
-| `test_active_learning.py` | 37 项：采集函数 / 校验 / 端口缺失拒绝 / 契约门禁 / 幂等 / 事件总线 / HTTP 契约层 |
+| `service.py` | 端口注入 + 两操作 + 任务态 + 幂等 + 事件汇；R3.9 追加 `pg_event_sink`（事件总线）+ HTTP 层；R3.10 追加 `assemble_service`（真库装配，main 与单测共用） |
+| `surrogate.py` | **R3.10 接真**：`TreeEnsemble`（与回放代理逐位等价 + 工件 JSON 往返）/ `save_artifact` / `load_artifact`（checksum 复算）/ `RegistrySurrogate`（真 DDL 口径 + stage 守卫）/ `DbPoolReader`（`doe:{code}` → doe_design） |
+| `test_active_learning.py` | 53 项：采集 / 校验 / 端口拒绝 / 契约门禁 / 幂等 / 事件总线 / HTTP 契约层 / 工件往返 / 注册表守卫 / 装配端到端 |
 
 ## 端口（边界原则机械化）
 
@@ -54,11 +55,29 @@
 | `ood` | `EnvelopeOOD.level(x)`（复用 prediction.ood） | 默认空包络 → 全 severe |
 | `emit` | `(event_type, payload)` 事件汇 | 默认进程内收集；`pg_event_sink(store)` 接 `domain_event`（内含 publisher + payload 双门禁），`consumers` 同事务喂血缘成边 |
 
+## R3.10 接真（surrogate / pool_reader）
+
+**migration 005 `model_artifact`**：append-only 工件存储（payload 树集成 JSON +
+checksum 复算；`UNIQUE(tenant_id, model_version)`；显式 REVOKE 默认权限）。
+`model_registry.artifact_ref` 以 `db://model_artifact/<version>` 指向本表；
+MinIO 接通后替换 `RegistrySurrogate` 的 ref 解析层，接口不变。
+
+| 组件 | 说明 |
+|---|---|
+| `TreeEnsemble` | 与回放 `BaggedEnsemble` 同算法（同 seed 逐位一致，等价测试钉住）；`to_artifact` / `from_artifact` JSON 往返 |
+| `save_artifact` / `load_artifact` | 落表 + checksum 复算（不匹配拒载）；同版本重发拒绝 |
+| `RegistrySurrogate` | 读真 DDL 口径 `model_registry`（version/stage/artifact_ref）→ 工件 → 单指标 surrogate（predict/predict_std/X_fit）；stage ∈ {registered,shadow,canary,production} 可载，deprecated 拒绝；非 `db://` ref 拒绝（MinIO 待接）；指标缺失拒绝 |
+| `DbPoolReader` | `doe:{code}` → `doe_design.params_json.candidates`（约束库 T0 重建落表的读取端；形状校验）；写入端属约束库接真，另切片 |
+| `assemble_service` | main 与单测共用的真库装配：bundle 从 registry 行构造（feature_set_version 经 `feature_set` 表解析，缺失拒绝——provenance 不容猜测）；`metrics_allowed` 装配指标绑定（单指标 surrogate，越界指标 400——防 provenance 混淆） |
+
+**训练侧落工件**：`save_artifact` API 就绪，skeleton/lifecycle 注册链路接线属训练侧
+接真（保留项 5 方向），本切片未动（lifecycle 注册仍走内存替身列口径）。
+
 ## 替身清单（接真依赖时逐项替换）
 
-- ~~`emit` 事件汇~~ **R3.9 已接**：`pg_event_sink` 落 `domain_event`；剩余替身见下
-- `surrogate`：回放代理模型（bagged 树）可直插；生产 LightGBM 适配器接口已对齐；`main()` 未装配——active_* 请求运行期以 ConfigurationError 拒绝（诚实失败不静默）
-- `pool_reader`：data-hub 候选集落表后的查询端口待接（当前测试用内存池；`main()` 未装配——任务 failed + retryable）
-- 幂等：进程内 `_idem`，跨实例共享待接
-- 推荐批次落表：契约无对应表（001 无 `recommendation` 表），批次存进程内；落表属后续迁移
-- 事件投递：当前「落库后同事务同步消费」（沿 experiment 惯例）；真正的解耦投递（outbox 轮询）待接
+- ~~`emit` 事件汇~~ **R3.9 已接**：`pg_event_sink` 落 `domain_event`
+- ~~`surrogate` / `pool_reader`~~ **R3.10 已接**：`RegistrySurrogate` / `DbPoolReader`
+- 剩余替身：MinIO 工件外移（现 `db://` 落 model_artifact 表）；训练侧注册链路落
+  `save_artifact`（skeleton/lifecycle 仍内存替身列口径，保留项 5）；幂等跨实例
+  共享；推荐批次落表（001 有 `recommendation` 表但候选池/批次语义待对齐）；事件
+  投递 outbox 化（现落库后同事务同步消费）
