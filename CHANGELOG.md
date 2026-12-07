@@ -5,6 +5,51 @@
 
 ---
 
+## [R3.4 · experiment-svc 可运行化：九态状态机 + 状态日志 + 结果回写] · 2026-12-07
+
+**主矛盾**：沿 R3.3 验证过的「契约 → 可运行」切片落地第二个服务。对契约与接真库暴露的缺口继续做实。
+
+### 新增
+
+- `db/migrations/004_experiment_state_log.sql` + `.down.sql`：`experiment_state_log`
+  （B04 契约 `ExperimentView.state_log` 口径的追加写状态日志：`reject_mutation` 触发器 +
+  RLS + **最小授权** SELECT/INSERT）、`experiment` 补 `priority` 列（CHECK 枚举 normal/high）
+- `db/migrations/verify/004_assertions.sql` + `004_rls_assertions.sql`：I 结构与约束 /
+  J 状态日志与追加写 / K RLS 隔离 / L 角色权限（含「app_rw 无 UPDATE/DELETE」的最小授权断言）
+- `experiment/`：`machine`（九态白名单单一来源，镜像 001 `experiment_transition_guard`，
+  镜像断言机械绑定）、`service`（createExperiment / transitionExperiment / getExperiment
+  + 标准库 HTTP，非法迁移 409 `/errors/invalid-transition`，RFC 9457）、41 项测试
+- 与 `datahub` 共享 `pg_store` 与表注册表：新登记 `experiment` / `test_result` /
+  `metric_definition` / `experiment_state_log`（§4.1 共享主数据与事件流）
+
+### 修复（本轮揪出的真实缺陷）
+
+- **`experiment_state_log` 在 001 中不存在**：契约明确要求状态日志（追加写、可审计反查），
+  001 只有 `experiment` 表——内存替身与静态校验均无感
+- **契约 `priority` 字段在 001 无处可放**：同类缺口的第三次出现（事件信封 → quality_rule
+  的 expression → state_log/priority）
+- **`ALTER DEFAULT PRIVILEGES` 给新表自动带上 UPDATE/DELETE**：001 的默认授权使显式
+  `GRANT SELECT, INSERT` 压不掉 UPDATE/DELETE——追加写最小授权必须显式 `REVOKE`；
+  执行验证 L3 断言揪出（原实现 UPDATE 走到了触发器才被拦）
+- **契约字段名 `at` 是 PostgreSQL 保留字**（同 003 修掉的 `window` 教训）：
+  库列名 `logged_at`，JSON 视图层映射回 `at`
+
+### 边界
+
+- 只发 `ExperimentCompleted`（目录 publisher == experiment-svc）；`DataAccepted` /
+  `DataRejected` 的 publisher 是 data-hub-svc，归 QC 侧，experiment-svc 不越界发出
+- 质量判定（QC_PENDING → ACCEPTED/REJECTED 的引擎）由 data-hub-svc 承载（§7.1），
+  本切片状态机与日志已就位
+
+### 验证
+
+- 九套件 **251 项全过**（experiment 41；CI `--expect` 同步 210 → 251）
+- 迁移执行验证：004 纳入 `run_verify.sh`，断言组 A–L 共 64 条 × 2 轮全绿（rc=0）
+- 契约守护：`ExperimentCompleted` payload 过运行时契约校验；`ExperimentView` 恰四字段
+  （additionalProperties=false 口径）
+
+---
+
 ## [R3.3 · data-hub-svc 可运行化：真 PostgreSQL + HTTP + 运行时契约门禁] · 2026-12-07
 
 **主矛盾**：9 个服务此前只有纸面契约，零实现——无 HTTP 层、无数据库驱动。接真库暴露五类静态校验与内存替身都看不见的问题。

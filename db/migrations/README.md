@@ -13,7 +13,8 @@
 ## 验证（DoD：可无错执行并回滚）
 
 **状态（2026-12-07）**：**执行验证已通过**——`up → 断言 → down → up → 断言` 全链路绿灯，
-PostgreSQL 16.14（`pgvector/pgvector:pg16`），22 项行为断言 × 2 轮 + down 干净检查。
+PostgreSQL 16.14（`pgvector/pgvector:pg16`）；断言组 A–L 共 64 条（001/002 的 29 条 +
+003 的 21 条 + 004 的 14 条，含 RLS 与角色权限），× 2 轮 + down 干净检查。
 复现命令：
 
 ```bash
@@ -73,3 +74,22 @@ CI 中由 `.github/workflows/ci.yml` 的 `migrations` job 以 `postgres:16-alpin
 `array_length(arr, 1) >= 1` —— 后者对空数组返回 NULL，`NULL >= 1` 判为通过，空数组可写入。
 `scope_json` 的 2 元组约束用 `CASE` 求值，避免 `AND` 短路顺序不保证导致错误类型漂移
 （非数组会落成运行期错误而非 `check_violation`）。
+
+## 004_experiment_state_log.sql（R3.4）
+
+`experiment-svc` 可运行化所需的存储补齐。对契约与接真库暴露的三处缺口：
+
+1. **`experiment_state_log` 新增（append-only）** —— B04 契约 `ExperimentView`
+   要求 `state_log`（追加写状态日志，可审计反查），001 只有 `experiment` 表。
+   状态日志是审计数据，不删不改；白名单合法性由 `experiment_transition_guard`
+   与应用服务 `experiment/machine.py` 双侧强制（镜像断言机械绑定）。
+2. **`experiment` 补 `priority` 列** —— B04 契约 `createExperiment.priority`
+   枚举（normal/high）在 001 无处可放；同类缺口的第三次出现（事件信封 /
+   quality_rule 的 expression / state_log）。附 CHECK 约束。
+3. **列名 `logged_at` 而非契约字段名 `at`** —— `AT` 是 PostgreSQL 保留字
+   （同 003 修掉 `window` 的教训），JSON 视图层映射回 `at`。
+
+**授权教训**（执行验证 L3 揪出）：001 的 `ALTER DEFAULT PRIVILEGES` 会给新表
+自动带上 SELECT/INSERT/UPDATE/DELETE，显式 `GRANT SELECT, INSERT` 压不掉默认
+授权——追加写表最小授权必须显式 `REVOKE UPDATE, DELETE FROM adhe_app_rw`。
+权限缺失报 `insufficient_privilege`，比触发器异常更早暴露误用。

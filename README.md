@@ -8,21 +8,21 @@
 
 ## 当前状态
 
-> **R2 已收官**：核心表 DDL、离线回放框架、walking skeleton（三条 P0）、服务契约包（B04）、语义断言 + 金丝雀配方集（B06）、版本化特征工厂（B07）、训练 → 门禁 → 注册 → 灰度流水线与模型卡（B09）均已落地；验收见 [`docs/architecture/R2-ACCEPTANCE-SUMMARY.md`](docs/architecture/R2-ACCEPTANCE-SUMMARY.md)（通过，保留项如实记录）。R3 已落地 B05 数据导入 + QC 阻断级规则引擎，收口 R2 保留项 4/6（骨架正式门禁 + `model_registry` 单 schema），收口保留项 2/3（迁移实机执行验证 + CI 接入），并在 R3.3 交付 **data-hub-svc 可运行实现**（真 PostgreSQL + HTTP + 运行时契约门禁）。
+> **R2 已收官**：核心表 DDL、离线回放框架、walking skeleton（三条 P0）、服务契约包（B04）、语义断言 + 金丝雀配方集（B06）、版本化特征工厂（B07）、训练 → 门禁 → 注册 → 灰度流水线与模型卡（B09）均已落地；验收见 [`docs/architecture/R2-ACCEPTANCE-SUMMARY.md`](docs/architecture/R2-ACCEPTANCE-SUMMARY.md)（通过，保留项如实记录）。R3 已落地 B05 数据导入 + QC 阻断级规则引擎，收口 R2 保留项 4/6（骨架正式门禁 + `model_registry` 单 schema），收口保留项 2/3（迁移实机执行验证 + CI 接入），并在 R3.3 / R3.4 交付 **data-hub-svc 与 experiment-svc 两个可运行实现**（真 PostgreSQL + HTTP + 运行时契约门禁）。
 
 | 项目 | 状态 |
 |---|---|
 | 架构设计（v2.1） | 已完成，见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)；§15–§18 补齐运行期视图、故障韧性、有效性验证与演进治理 |
 | 迭代机制 | 已建立，见 [`docs/architecture/ITERATION_BACKLOG.md`](docs/architecture/ITERATION_BACKLOG.md) |
-| 领域模型 / DDL | **已落地**：`db/migrations/` 001–003（001 的 24 表 / 10 枚举 / RLS / 状态机触发器；003 补 `domain_event` 事件信封与哈希链、`quality_rule` 的 `expression`/`scope`、`qc_reject`/`qc_review_queue`）；97 项执行断言全过，`bash db/migrations/verify/run_verify.sh` |
+| 领域模型 / DDL | **已落地**：`db/migrations/` 001–004（001 的 24 表 / 10 枚举 / RLS / 状态机触发器；003 补 `domain_event` 事件信封与哈希链、`quality_rule` 的 `expression`/`scope`、`qc_reject`/`qc_review_queue`；004 补 `experiment_state_log` 追加写状态日志与 `experiment.priority` 列）；断言组 A–L 共 64 条 × 2 轮执行验证全过，`bash db/migrations/verify/run_verify.sh` |
 | 离线回放框架 | **已落地**：`tests/replay/`（零依赖纯标准库；幸存者偏差诊断 + 三基线 + bootstrap CI；12 种子合成回放基线报告已产出） |
 | 服务与 API 契约 | 九服务 OpenAPI 3.1 + 事件信封/payload JSON Schema + 零依赖校验器与 18 项契约测试（`packages/contracts/`，B04） |
 | Walking skeleton | **已打通**：`skeleton/`（§18.2 十步端到端 + 25 项断言全过；两轮闭环演示推荐变化与审计反查命中；R3.1 起 step4/step8 走 lifecycle 正式门禁 G0–G5 与统一 `model_registry` schema；见 [`skeleton/README.md`](skeleton/README.md)） |
 | 静默失败防线 | **已落地**：`canary/`（语义断言五类 + 金丝雀集 v1.0 十二条合成配方；八类故障注入拦截率 100%；见 [`canary/README.md`](canary/README.md)） |
 | 特征单一来源 | **已落地**：`features/`（版本化特征工厂，训练与服务共用 transform，指纹入审计，变更走审批；见 [`features/README.md`](features/README.md)） |
 | 数据导入 / QC | **R3 首轮落地**：`ingest/`（声明式规则集 + 三路处置 + 失败样本库，规则版本随快照冻结；29 项测试全过；骨架步骤 1 已接正式引擎；见 [`ingest/README.md`](ingest/README.md)） |
-| 可运行服务 | **R3.3 落地首个**：`datahub/`（data-hub-svc：真 PostgreSQL 存储适配 + 标准库 HTTP + 运行时契约门禁；`quality_rule` 落表；导入级阻断发 `ImportRowRejected`；57 项测试全过；见 [`datahub/README.md`](datahub/README.md)）。其余八服务仍只有契约 |
-| CI / 部署清单 | **已接入**：[`.github/workflows/ci.yml`](.github/workflows/ci.yml) 三 job（八套件 210 项 + 契约校验 / PG 16 迁移执行验证 97 项断言 / 数据红线扫描）；B13 剩余 import-linter 与 OpenAPI diff 待建 |
+| 可运行服务 | **已落地两个**：`datahub/`（R3.3，data-hub-svc：真 PostgreSQL 存储适配 + 标准库 HTTP + 运行时契约门禁；57 项测试；见 [`datahub/README.md`](datahub/README.md)）；`experiment/`（R3.4，experiment-svc：九态状态机 + 状态日志 + 结果回写，白名单镜像 001 DDL 机械绑定；41 项测试；见 [`experiment/README.md`](experiment/README.md)）。其余七服务仍只有契约 |
+| CI / 部署清单 | **已接入**：[`.github/workflows/ci.yml`](.github/workflows/ci.yml) 三 job（九套件 251 项 + 契约校验 / PG 16 迁移执行验证 A–L 断言 / 数据红线扫描）；B13 剩余 import-linter 与 OpenAPI diff 待建 |
 
 ---
 
@@ -39,6 +39,7 @@
 | [`tests/replay/README.md`](tests/replay/README.md) | 离线回放框架使用说明：§17.2 全口径实现、两种回放模式、判读规则与升级路径 |
 | [`skeleton/README.md`](skeleton/README.md) | Walking skeleton（B03）：§18.2 十步端到端链路逐条对照、镜像不变量清单与简化升级路径 |
 | [`datahub/README.md`](datahub/README.md) | data-hub-svc 可运行实现（R3.3）：接真库暴露的五类问题、模块职责、RLS 与契约立场、替身清单 |
+| [`experiment/README.md`](experiment/README.md) | experiment-svc 可运行实现（R3.4）：九态白名单镜像绑定、004 揭示的缺口（state_log / priority / 保留字）、COMPLETED 结果回写约定与替身清单 |
 | [`packages/contracts/README.md`](packages/contracts/README.md) | 服务契约包（B04）：九服务 OpenAPI 3.1 + 事件目录/信封 schema + 校验器五类检查与红线口径速查 |
 | [`canary/README.md`](canary/README.md) | 语义断言 + 金丝雀配方集（B06）：断言类别与静默失败来源对照、金丝雀覆盖剖面、八类故障注入拦截证据与生产集成路径 |
 | [`features/README.md`](features/README.md) | 版本化特征工厂（B07）：口径表（版本/指纹/变换/审批）、13 项验收测试覆盖与生产集成路径 |

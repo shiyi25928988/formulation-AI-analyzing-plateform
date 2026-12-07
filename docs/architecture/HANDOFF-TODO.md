@@ -10,7 +10,7 @@
 - Git（`.gitattributes` 已统一 LF，Windows 下无需额外配置）
 - 可选：Docker（跑 `db/migrations/verify/run_verify.sh` 用；CI 已内嵌 PG 16）
 
-## 测试基线（2026-12-07 复跑八套件 210 项全过）
+## 测试基线（2026-12-07 复跑九套件 251 项全过）
 
 | 套件 | 数量 | 运行方式（注意目录差异） |
 |---|---|---|
@@ -22,10 +22,11 @@
 | contracts | 18 | **必须在 `packages/contracts/tools/` 目录内**：`python -m unittest test_contracts -q`；校验器：`python tools/validate.py`（同目录） |
 | ingest | 29 | 仓库根：`python -m unittest discover -s ingest -q` |
 | datahub | 57 | 仓库根：`python -m unittest discover -s datahub -q` |
+| experiment | 41 | 仓库根：`python -m unittest discover -s experiment -q` |
 
-**一键复跑全部**：`python .github/scripts/run_suites.py --expect 210`
+**一键复跑全部**：`python .github/scripts/run_suites.py --expect 251`
 （目录差异已固化在脚本里，不必再手工切目录）
-**迁移执行验证**：`bash db/migrations/verify/run_verify.sh`（需 Docker 或 `DATABASE_URL`；001+002+003 共 97 项断言）
+**迁移执行验证**：`bash db/migrations/verify/run_verify.sh`（需 Docker 或 `DATABASE_URL`；001–004 断言组 A–L 共 64 条 × 2 轮）
 
 ## TODO
 
@@ -108,14 +109,47 @@ CI `migrations` job 持续守护。断言覆盖：24 表 / 10 枚举 / 20 表 FO
 **遗留替身**：`source_ref` 走本地文件读取（MinIO 待接）；202 任务视图同步执行（应入 `batch` 队列）；
 幂等键表进程内内存（应落库跨实例共享）。
 
-### 8. [ ] 下一轮接续点（R3.4 建议）
+### 8. [x] R3.4：experiment-svc 可运行化（已交付，2026-12-07）
 
-- **其余八个服务仍只有契约**——R3.3 验证了「契约 → 可运行」的路径，建议沿同一切片推进
-  **experiment-svc**（九态状态机 + 结果回写，与 `datahub` 共享主数据与事件流），
-  其后 **prediction-svc**（provenance 三元组必返是契约红线）
-- **B08 前端**前提已具备但仍非首选：前端接在真实 API 上才有意义，目前只有 data-hub 一条链路
+**产出**：
+
+- `db/migrations/004_experiment_state_log.sql` + `.down.sql`：`experiment_state_log`
+  （append-only 状态日志，`reject_mutation` 触发器 + RLS + **最小授权**）、
+  `experiment` 补 `priority` 列（契约字段无处可放，同类缺口第三次出现）
+- `db/migrations/verify/004_assertions.sql` + `004_rls_assertions.sql`（I/J/K/L 组，
+  新增 14 条断言；两轮执行验证全绿）
+- `experiment/`：`machine`（白名单镜像 001 DDL，机械绑定断言）/ `service`
+  （三操作 + HTTP）/ 41 项测试；与 `datahub` 共享 `pg_store` 与表注册表
+  （新登记 `experiment` / `test_result` / `metric_definition` / `experiment_state_log`）
+
+**接契约/真库才暴露的三处缺口**：
+
+1. `experiment_state_log` 在 001 中不存在——B04 契约 `ExperimentView` 明确要求
+   `state_log`，001 只有 `experiment` 表本身
+2. 契约 `priority` 字段在 001 无处可放（同 quality_rule 的 expression、事件信封）
+3. **001 的 `ALTER DEFAULT PRIVILEGES` 会给新表自动带上 UPDATE/DELETE**——
+   显式 `GRANT SELECT, INSERT` 压不掉默认授权，追加写最小授权必须显式
+   `REVOKE`；执行验证 L3 断言揪出，权限缺失报 `insufficient_privilege`
+   比触发器异常更早暴露误用
+4. 契约字段名 `at` 是 PG 保留字（同 `window` 教训）→ 库列名 `logged_at`，
+   视图层映射
+
+**边界**：只发 `ExperimentCompleted`（目录 publisher == experiment-svc）；
+`DataAccepted`/`DataRejected` 归 data-hub-svc QC 侧，不越界。
+
+**验证**：九套件 **251 项全过**（experiment 41）；迁移执行验证 A–L 64 条 × 2 轮全绿。
+
+**遗留替身**：质量判定引擎接入待 data-hub QC 链路补齐；幂等键表进程内内存；
+`recommendation_batch_id` 按 uuid 直存（批次 code 解析待补）。
+
+### 9. [ ] 下一轮接续点（R3.5 建议）
+
+- **prediction-svc 可运行化**（provenance 三元组必返是契约红线；severe OOD 拒答
+  不返回数值；单配方同步 + 批量异步任务）
 - **`lineage_edge` 血缘写入**（§7.3）：验收硬指标「溯源完整率 100%」依赖它，目前零代码
-- **B10** 权限矩阵细表 + RLS 策略测试：C/D/G/H 组断言已把 RLS 与三角色行为基线固定，可作回归底座
+- **B08 前端**：data-hub + experiment 两条链路已可接，建议 prediction 落地后启动
+- **B10** 权限矩阵细表 + RLS 策略测试：C/D/G/H/K/L 组断言已把 RLS 与三角色行为
+  基线固定，可作回归底座
 - **B11** 气隙离线包与三层回滚演练；**B13** 剩余（import-linter、OpenAPI diff）
 - **B12** 白皮书改写（卡客户基线确认）；**B14** 多材料体系配置化扩展验证（卡一期闭环）
 
