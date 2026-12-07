@@ -1,0 +1,339 @@
+# -*- coding: utf-8 -*-
+"""active-learning-svc 测试（R3.8，服务层）。
+
+采集函数纯函数 + 服务两操作 + 端口缺失拒绝 + 运行时契约门禁 + 幂等。
+HTTP 层待接（与 optimization R3.7 同节奏，先钉死服务层红线）。
+"""
+from __future__ import annotations
+
+import json
+import unittest
+
+from active_learning import acquisition as acq
+from active_learning.acquisition import ConfigurationError
+from active_learning.service import (ActiveLearningService,
+                                     IdempotencyConflict)
+from prediction.ood import EnvelopeOOD
+from prediction.service import ModelBundle
+
+FORMULA = {"components": [
+    {"material_id": "MAT-1", "phr": 100, "role": "resin"},
+    {"material_id": "MAT-2", "phr": 5, "role": "curing_agent"},
+    {"material_id": "MAT-3", "phr": 30, "role": "filler"},
+], "process": {"cure_temp_c": 150, "cure_time_min": 60, "post_cure": True}}
+
+
+def make_pool(n=12, spread=True):
+    """候选池：n 个点，x 沿第 0 维铺开（其余常数），formula 同一模板。"""
+    out = []
+    for i in range(n):
+        x = [0.1 * i, 10.0, 30.0, 1.0, 150.0, 3.0, 100.0, 40.0]
+        if not spread:
+            x = [0.5, 10.0, 30.0, 1.0, 150.0, 3.0, 100.0, 40.0]
+        out.append({"candidate_id": f"C-{i:03d}", "x": x,
+                    "formula": json.loads(json.dumps(FORMULA))})
+    return out
+
+
+class _Surrogate:
+    """点估计 + bagged std；X_fit 模拟已标注训练输入（novelty 探索项）。"""
+
+    def __init__(self, slope=1.0, std=1.0, x_fit=None):
+        self.slope, self.std = slope, std
+        self.X_fit = x_fit or []
+
+    def predict(self, x):
+        return self.slope * x[0]
+
+    def predict_std(self, x):
+        return self.std
+
+
+def make_bundle(**kw) -> ModelBundle:
+    return ModelBundle(
+        model_version=kw.get("model_version", "M-v1.0.0"),
+        feature_set_version=kw.get("feature_set_version", "FS-v1.0"),
+        dataset_snapshot_id=kw.get("dataset_snapshot_id",
+                                   "SNP-20261207-deadbeef"),
+        registry_id=kw.get("registry_id", "REG-0001"),
+        metrics={})
+
+
+def make_svc(**kw) -> ActiveLearningService:
+    kw.setdefault("surrogate", _Surrogate())
+    kw.setdefault("pool_reader", lambda ref: make_pool())
+    return ActiveLearningService(make_bundle(**{
+        k: kw.pop(k) for k in list(kw)
+        if k in ("model_version", "feature_set_version",
+                 "dataset_snapshot_id", "registry_id")}), **kw)
+
+
+def body(**kw) -> dict:
+    b = {"objective": {"metric": "tg_like", "target_min": 120.0},
+         "batch_size": 3, "candidate_pool_ref": "pool://t0",
+         "model_version": "M-v1.0.0",
+         "feature_set_version": "FS-v1.0",
+         "strategy": "active_ucb"}
+    b.update(kw)
+    return b
+
+
+# ---------------------------------------------------------------------------
+# 采集函数
+# ---------------------------------------------------------------------------
+
+class TestAcquisition(unittest.TestCase):
+    def test_ucb_prefers_unexplored_region(self):
+        # 点估计相同 → 探索项决定排序：离已标注点远的先选
+        xs = [[float(i), 0, 0, 0, 0, 0, 0, 0] for i in range(6)]
+        preds = [1.0] * 6
+        labeled = [[0.0, 0, 0, 0, 0, 0, 0, 0]]      # 只覆盖 x0=0
+        g = acq.score_ucb(xs, preds, labeled)
+        self.assertEqual(sorted(range(6), key=lambda i: g[i],
+                                reverse=True)[0], 5)
+
+    def test_ucb_matches_replay_reference(self):
+        # §17.2 口径回归：与回放实现同输入同排序（β=0.8）
+        xs = [c["x"] for c in make_pool(8)]
+        preds = [0.3 * x[0] for x in xs]
+        g = acq.score_ucb(xs, preds, [xs[0]])
+        self.assertEqual(max(range(8), key=lambda i: g[i]), 7)
+
+    def test_ei_positive_above_target_and_grows_with_sigma(self):
+        g1 = acq.score_ei([130.0], [1.0], 120.0)
+        g2 = acq.score_ei([130.0], [5.0], 120.0)
+        self.assertGreater(g1[0], 0.0)
+        self.assertGreater(g2[0], g1[0])            # 不确定性越大 EI 越高
+        g3 = acq.score_ei([100.0], [0.0], 120.0)    # σ=0 且低于目标 → 0
+        self.assertEqual(g3[0], 0.0)
+
+    def test_select_diverse_respects_min_distance(self):
+        xs = [[float(i)] for i in range(10)]        # 归一化后步长 1/9
+        gains = [9 - i for i in range(10)]          # 贪心偏好靠前
+        idx = acq.select_diverse(gains, xs, 3, 0.35)
+        self.assertEqual(idx, [0, 4, 8])            # 3/9≈0.33 < 0.35 跳近邻
+        idx0 = acq.select_diverse(gains, xs, 3, 0.0)
+        self.assertEqual(idx0, [0, 1, 2])           # 无约束时纯贪心
+
+    def test_latin_covers_layers(self):
+        xs = [[float(i), float(i % 4)] for i in range(12)]
+        idx = acq.latin_indices(xs, 4)
+        self.assertEqual(len(idx), 4)
+        self.assertEqual(len(set(idx)), 4)
+        # 第 0 维至少跨 3 个不同层（k=4 分层）
+        cells = {min(3, int(v[0] / 11 * 4)) for v in (xs[i] for i in idx)}
+        self.assertGreaterEqual(len(cells), 3)
+
+    def test_maximin_spreads_points(self):
+        xs = [[float(i)] for i in range(10)]
+        idx = acq.maximin_indices(xs, 3)
+        self.assertEqual(len(idx), 3)
+        first, second, third = sorted(idx)
+        self.assertGreaterEqual(min(second - first, third - second), 3)
+
+
+# ---------------------------------------------------------------------------
+# 服务层
+# ---------------------------------------------------------------------------
+
+class TestRecommend(unittest.TestCase):
+    def test_ucb_success_shape_and_provenance(self):
+        svc = make_svc()
+        status, task = svc.recommend(body())
+        self.assertEqual(status, 202)
+        self.assertEqual(task["status"], "succeeded")
+        self.assertTrue(task["result_ref"].startswith("recommendation:RB-"))
+        bid = task["result_ref"].split(":", 1)[1]
+        code, rec = svc.get_recommendations(bid)
+        self.assertEqual(code, 200)
+        self.assertEqual(set(rec), {"batch_id", "strategy", "candidates",
+                                    "provenance"})
+        self.assertEqual(rec["strategy"], "active_ucb")
+        self.assertEqual(len(rec["candidates"]), 3)
+        c = rec["candidates"][0]
+        self.assertEqual(set(c), {"candidate_id", "formula", "expected_gain",
+                                  "ood_level"})   # 无 intervals（未校准红线）
+        self.assertIn(c["ood_level"], ("none", "advisory", "severe"))
+        p = rec["provenance"]
+        self.assertEqual(set(p), {"model_version", "feature_set_version",
+                                  "dataset_snapshot_id", "served_at",
+                                  "registry_id"})
+        self.assertEqual(p["model_version"], "M-v1.0.0")
+
+    def test_event_published_with_runtime_contract_gate(self):
+        svc = make_svc()
+        svc.recommend(body())
+        self.assertEqual(len(svc._published), 1)
+        etype, payload = svc._published[0]
+        self.assertEqual(etype, "RecommendationIssued")
+        self.assertEqual(
+            set(payload), {"recommendation_batch_id", "candidates",
+                           "strategy", "model_version"})
+        row = payload["candidates"][0]
+        self.assertEqual(set(row), {"candidate_id", "x", "expected_gain"})
+        self.assertEqual(len(row["x"]), 8)
+
+    def test_event_gate_blocks_wrong_publisher(self):
+        svc = make_svc()
+        with self.assertRaises(Exception):
+            svc.emit("FormulaImported", {"import_batch_id": "IMP-x",
+                                         "row_count": 1})
+        self.assertEqual(svc._published, [])
+
+    def test_event_gate_blocks_bad_payload(self):
+        svc = make_svc()
+        with self.assertRaises(Exception):
+            svc.emit("RecommendationIssued", {"recommendation_batch_id": "R",
+                                              "candidates": [],
+                                              "strategy": "active_ucb",
+                                              "model_version": "M-v1.0.0"})
+        self.assertEqual(svc._published, [])
+
+    def test_severe_ood_disclosed_not_dropped(self):
+        # 红线级语义差异：AL 披露 severe（前端强制复核），不拒答不剔除
+        svc = make_svc()                            # 空包络 → 全 severe
+        _, task = svc.recommend(body())
+        self.assertEqual(task["status"], "succeeded")
+        _, rec = svc.get_recommendations(
+            task["result_ref"].split(":", 1)[1])
+        self.assertTrue(rec["candidates"])
+        self.assertTrue(all(c["ood_level"] == "severe"
+                            for c in rec["candidates"]))
+
+    def test_ei_strategy_uses_target_min(self):
+        # target 提高到池内点估计之上 → EI 由不确定性主导，仍能选出批次
+        svc = make_svc()
+        b = body(strategy="active_ei",
+                 objective={"metric": "tg_like", "target_min": 9.0})
+        status, task = svc.recommend(b)
+        self.assertEqual(task["status"], "succeeded")
+        _, rec = svc.get_recommendations(
+            task["result_ref"].split(":", 1)[1])
+        self.assertEqual(rec["strategy"], "active_ei")
+        self.assertEqual(len(rec["candidates"]), 3)
+
+    def test_doe_cold_start_without_surrogate(self):
+        svc = make_svc(surrogate=None)
+        for strat in ("doe_latin", "doe_full_fractional"):
+            status, task = svc.recommend(body(strategy=strat))
+            self.assertEqual(task["status"], "succeeded", strat)
+            self.assertTrue(task["result_ref"].startswith("recommendation:"))
+
+    def test_batch_size_respected_and_capped_by_pool(self):
+        svc = make_svc()
+        _, task = svc.recommend(body(batch_size=24))
+        _, rec = svc.get_recommendations(
+            task["result_ref"].split(":", 1)[1])
+        self.assertEqual(len(rec["candidates"]), 12)   # 池只有 12 个
+
+    def test_diversity_constraint_applied(self):
+        pool = make_pool(12)
+        for c in pool:
+            c["x"][0] = 0.0                        # 全部同点 → 近邻
+        svc = make_svc(pool_reader=lambda ref: pool)
+        _, task = svc.recommend(body(
+            batch_size=4, diversity_constraint={"min_distance": 0.5}))
+        _, rec = svc.get_recommendations(
+            task["result_ref"].split(":", 1)[1])
+        self.assertEqual(len(rec["candidates"]), 1)  # 去冗余后只剩 1 个
+
+
+class TestValidation(unittest.TestCase):
+    def setUp(self):
+        self.svc = make_svc()
+
+    def _assert_reject(self, mut):
+        b = body()
+        mut(b)
+        with self.assertRaises(ValueError):
+            self.svc.recommend(b)
+
+    def test_unknown_and_missing_fields(self):
+        self._assert_reject(lambda b: b.update(foo=1))
+        self._assert_reject(lambda b: b.pop("batch_size"))
+        self._assert_reject(lambda b: b.pop("candidate_pool_ref"))
+
+    def test_batch_size_bounds(self):
+        for bad in (0, 25, "3", 2.5, True):
+            with self.assertRaises(ValueError):
+                self.svc.recommend(body(batch_size=bad))
+        self.svc.recommend(body(batch_size=1))       # 边界合法
+        self.svc.recommend(body(batch_size=24))
+
+    def test_model_version_pattern_and_strategy_enum(self):
+        self._assert_reject(lambda b: b.update(model_version="MV-1.0.0"))
+        self._assert_reject(lambda b: b.update(strategy="greedy"))
+
+    def test_feature_set_skew_rejected(self):
+        with self.assertRaises(ValueError):
+            self.svc.recommend(body(feature_set_version="FS-v9.9"))
+
+    def test_diversity_negative_rejected(self):
+        self._assert_reject(lambda b: b.update(
+            diversity_constraint={"min_distance": -0.1}))
+
+    def test_objective_shape(self):
+        self._assert_reject(lambda b: b.update(objective={"metric": "x"}))
+        self._assert_reject(lambda b: b.update(
+            objective={"metric": "x", "target_min": 1, "extra": 2}))
+        self._assert_reject(lambda b: b.update(
+            objective={"metric": "", "target_min": 1}))
+
+
+class TestPorts(unittest.TestCase):
+    def test_missing_pool_reader_refuses(self):
+        svc = make_svc(pool_reader=None)
+        _, task = svc.recommend(body())
+        self.assertEqual(task["status"], "failed")
+        self.assertTrue(task["failure"]["retryable"])
+        code, rec = svc.get_recommendations("RB-none")
+        self.assertEqual(code, 404)
+
+    def test_missing_surrogate_for_active_refuses(self):
+        svc = make_svc(surrogate=None)
+        _, task = svc.recommend(body())
+        self.assertEqual(task["status"], "failed")
+        self.assertIn("surrogate", task["failure"]["reason"])
+
+    def test_empty_pool_fails_not_retries(self):
+        svc = make_svc(pool_reader=lambda ref: [])
+        _, task = svc.recommend(body())
+        self.assertEqual(task["status"], "failed")
+        self.assertFalse(task["failure"]["retryable"])
+
+    def test_malformed_pool_rows_rejected(self):
+        bad = [{"candidate_id": "C-1", "x": [1, 2]}]        # 缺 formula
+        svc = make_svc(pool_reader=lambda ref: bad)
+        _, task = svc.recommend(body())
+        self.assertEqual(task["status"], "failed")
+        bad2 = [{"candidate_id": "C-1", "x": ["a"], "formula": FORMULA}]
+        svc = make_svc(pool_reader=lambda ref: bad2)
+        _, task = svc.recommend(body())
+        self.assertEqual(task["status"], "failed")
+
+    def test_none_in_feature_vector_treated_as_zero(self):
+        pool = make_pool(3)
+        pool[1]["x"][3] = None
+        svc = make_svc(pool_reader=lambda ref: pool)
+        _, task = svc.recommend(body())
+        self.assertEqual(task["status"], "succeeded")
+
+
+class TestIdempotency(unittest.TestCase):
+    def test_replay_and_conflict(self):
+        svc = make_svc()
+        s1, t1, r1 = svc.idempotent("T-0001", "idem-key-0000000001",
+                                    body(), lambda: svc.recommend(body()))
+        s2, t2, r2 = svc.idempotent("T-0001", "idem-key-0000000001",
+                                    body(), lambda: svc.recommend(body()))
+        self.assertEqual((s1, r1), (202, False))
+        self.assertEqual((s2, r2), (202, True))
+        self.assertEqual(t1["task_id"], t2["task_id"])  # 重放返回上次结果
+        with self.assertRaises(IdempotencyConflict):
+            svc.idempotent("T-0001", "idem-key-0000000001",
+                           body(batch_size=5),
+                           lambda: svc.recommend(body(batch_size=5)))
+
+
+if __name__ == "__main__":
+    unittest.main()

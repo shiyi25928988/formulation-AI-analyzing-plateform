@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""十一套件 CI 运行器（B13 / 保留项 3）。
+"""十二套件 CI 运行器（B13 / 保留项 3）。
 
-为什么需要它：十一套件中 canary 与 contracts **必须**在各自目录内运行（依赖
+为什么需要它：十二套件中 canary 与 contracts **必须**在各自目录内运行（依赖
 相对导入），其余七个须在仓库根用 discover。人工照抄命令容易漏目录差异，
 本脚本把「目录差异 + 数量统计 + 失败汇总」固化为唯一入口。
 
 用法：
     python .github/scripts/run_suites.py            # 全部
     python .github/scripts/run_suites.py skeleton   # 指定套件
-    python .github/scripts/run_suites.py --expect 371   # 断言总数（防测试被静默删掉）
+    python .github/scripts/run_suites.py --expect 398   # 断言总数（防测试被静默删掉）
 
 退出码：0 = 全通过；1 = 有套件失败或总数不符。
 零第三方依赖（仅标准库）。
@@ -33,6 +33,7 @@ SUITES: tuple[tuple[str, list[str], str | None], ...] = (
     ("experiment", ["discover", "-s", "experiment"], None),
     ("prediction", ["discover", "-s", "prediction"], None),
     ("optimization", ["discover", "-s", "optimization"], None),
+    ("active_learning", ["discover", "-s", "active_learning"], None),
     ("replay", ["discover", "-s", "tests/replay"], None),
     ("canary", ["test_canary"], "canary"),
     ("contracts", ["test_contracts"], "packages/contracts/tools"),
