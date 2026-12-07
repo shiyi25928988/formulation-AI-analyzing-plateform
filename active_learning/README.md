@@ -1,12 +1,14 @@
-# active-learning-svc（R3.8 · 服务层）
+# active-learning-svc（R3.8 服务层 + R3.9 HTTP 层与事件总线）
 
 信息增益采集 + 下一批实验点推荐（§4.1）。契约：`packages/contracts/openapi/active-learning-svc.json`
 （两操作：`POST /recommend` 异步任务、`GET /recommendations/{batch_id}`）；
 发布 `RecommendationIssued`（目录 publisher = active-learning-svc）；
 策略有效性由离线回放背书（§17.2：相对基线轮次下降 ≥30% 为门禁，证据在 `tests/replay`）。
 
-**本切片范围**：服务层（27 项测试）。HTTP 层待接（沿 prediction/optimization
-R3.5/R3.7 同节奏：服务层红线先钉死，HTTP 是薄映射）。
+**R3.9 已接线**：HTTP 层（`POST /recommend` + `GET /recommendations/{batch_id}`
++ `/healthz`，RFC 9457，幂等重放走 `Idempotency-Replay` 响应头）与事件总线
+适配 `pg_event_sink`（emit → `domain_event` §16.4 信封 + 审计哈希链 → 同事务
+喂血缘 `LineageWriter.consume`，推荐批次自动成 `recommended_by` 边）。37 项测试。
 
 ## 红线（逐条由测试钉死）
 
@@ -39,8 +41,8 @@ R3.5/R3.7 同节奏：服务层红线先钉死，HTTP 是薄映射）。
 | 文件 | 职责 |
 |---|---|
 | `acquisition.py` | 四策略 + 去冗余（纯函数，无 I/O） |
-| `service.py` | 端口注入 + 两操作 + 任务态（`TASK-*`/`RB-YYYYMMDD-xxxxxxxx`）+ 幂等 + 事件汇 |
-| `test_active_learning.py` | 27 项：采集函数 / 校验 / 端口缺失拒绝 / 契约门禁 / 幂等 |
+| `service.py` | 端口注入 + 两操作 + 任务态 + 幂等 + 事件汇；R3.9 追加 `pg_event_sink`（事件总线）+ HTTP 层（Handler / make_server / main，端口 8082） |
+| `test_active_learning.py` | 37 项：采集函数 / 校验 / 端口缺失拒绝 / 契约门禁 / 幂等 / 事件总线 / HTTP 契约层 |
 
 ## 端口（边界原则机械化）
 
@@ -50,13 +52,13 @@ R3.5/R3.7 同节奏：服务层红线先钉死，HTTP 是薄映射）。
 | `surrogate` | `predict(x)→float` / `predict_std(x)→float`（对齐 `tests/replay/surrogate.BaggedEnsemble`，LightGBM 适配器接口不变） | active_* 拒绝构造；doe_* 可缺 |
 | `pool_reader` | `ref → [{candidate_id, x, formula}]` | 任务 failed（retryable） |
 | `ood` | `EnvelopeOOD.level(x)`（复用 prediction.ood） | 默认空包络 → 全 severe |
-| `emit` | `(event_type, payload)` 事件汇 | 默认进程内收集（替身） |
+| `emit` | `(event_type, payload)` 事件汇 | 默认进程内收集；`pg_event_sink(store)` 接 `domain_event`（内含 publisher + payload 双门禁），`consumers` 同事务喂血缘成边 |
 
 ## 替身清单（接真依赖时逐项替换）
 
-- `emit` 事件汇：进程内收集，事件总线 / `domain_event` 落库待接（payload 已过运行时契约门禁，接线即可用）
-- `pool_reader`：data-hub 候选集落表后的查询端口待接（当前测试用内存池）
-- `surrogate`：回放代理模型（bagged 树）可直插；生产 LightGBM 适配器接口已对齐
-- HTTP 层：两操作薄映射待接（`problem()` / RFC 9457 沿 datahub 惯例）
+- ~~`emit` 事件汇~~ **R3.9 已接**：`pg_event_sink` 落 `domain_event`；剩余替身见下
+- `surrogate`：回放代理模型（bagged 树）可直插；生产 LightGBM 适配器接口已对齐；`main()` 未装配——active_* 请求运行期以 ConfigurationError 拒绝（诚实失败不静默）
+- `pool_reader`：data-hub 候选集落表后的查询端口待接（当前测试用内存池；`main()` 未装配——任务 failed + retryable）
 - 幂等：进程内 `_idem`，跨实例共享待接
 - 推荐批次落表：契约无对应表（001 无 `recommendation` 表），批次存进程内；落表属后续迁移
+- 事件投递：当前「落库后同事务同步消费」（沿 experiment 惯例）；真正的解耦投递（outbox 轮询）待接

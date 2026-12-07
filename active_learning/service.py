@@ -17,7 +17,8 @@
 * ``emit`` —— 事件汇 ``(event_type, payload)``。payload 先过
   ``datahub.events.validate_payload`` 运行时契约门禁 + publisher 交叉检查，
   违约抛 ``ContractViolation``——发出即违约，宁可抛错不可静默放行。
-  替身：进程内收集，事件总线/落库待接。
+  默认进程内收集；``pg_event_sink`` 把事件汇接到共享事件存储
+  ``domain_event``（§16.4 信封 + 审计哈希链，R3.9 接线）。
 
 **intervals 立场（红线推导）**：interval schema 明文「未校准模型不得返回本
 结构」。surrogate 端口无 conformal 校准 → 候选一律不返 intervals（schema
@@ -25,9 +26,12 @@
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import uuid
 from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable
 
 from datahub.events import ContractViolation, publisher_of, validate_payload
@@ -257,9 +261,7 @@ class ActiveLearningService:
     def idempotent(self, tenant: str, key: str, body: dict,
                    produce: Callable[[], tuple[int, dict]]
                    ) -> tuple[int, dict, bool]:
-        import hashlib
-        import json as _json
-        fp = hashlib.sha256(_json.dumps(
+        fp = hashlib.sha256(json.dumps(
             body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
         slot = (tenant, "POST", "/recommend", key)
         self._idem = getattr(self, "_idem", {})
@@ -272,3 +274,209 @@ class ActiveLearningService:
         status, resp = produce()
         self._idem[slot] = (fp, (status, resp))
         return status, resp, False
+
+
+# ---------------------------------------------------------------------------
+# 事件总线适配（R3.9）：emit -> domain_event（§16.4 信封 + 审计哈希链）
+# ---------------------------------------------------------------------------
+
+def pg_event_sink(store, *, consumers: tuple = ()) \
+        -> Callable[[str, dict], None]:
+    """把 ``(event_type, payload)`` 事件汇接到共享事件存储。
+
+    * 写入走 ``PostgresStore.emit``——``build_envelope`` 内含 publisher 归属
+      检查 + ``validate_payload`` 运行时门禁 + 审计哈希链串行化，双门禁不因
+      换通道而弱化；
+    * ``aggregate_id`` = 推荐批次 id（同一批次重放由 emit 的 ``DuplicateEventError``
+      幂等兜底，至少一次投递重放安全）；
+    * ``consumers``：写库成功后的同事务消费者（进程内同步投递）。事件总线
+      真正的解耦投递（outbox 轮询）待接；当前惯例沿 experiment——事件落库
+      后同步喂血缘 ``LineageWriter.consume``，推荐批次自动成边。
+    """
+    def sink(event_type: str, payload: dict) -> None:
+        store.emit("active-learning-svc", event_type, payload,
+                   aggregate_id=payload.get("recommendation_batch_id"))
+        envelope = {"type": event_type, "data": payload}
+        for consume in consumers:
+            consume(envelope)
+    return sink
+
+
+# ---------------------------------------------------------------------------
+# HTTP 层（R3.9）：两操作薄映射，沿 datahub/experiment 的 problem() 惯例
+# ---------------------------------------------------------------------------
+
+TENANT_RE = re.compile(r"^T-[0-9]{4}$")
+IDEMPOTENCY_MIN, IDEMPOTENCY_MAX = 16, 128
+
+
+def problem(status: int, title: str, detail: str, instance: str,
+            kind: str = "validation", **extra) -> dict:
+    body: dict = {"type": f"https://adheform.ai/errors/{kind}",
+                  "title": title, "status": status, "detail": detail,
+                  "instance": instance}
+    body.update(extra)
+    return body
+
+
+class Handler(BaseHTTPRequestHandler):
+    service: ActiveLearningService = None     # 由 make_server 注入
+    server_version = "adheform-active-learning/0.1"
+
+    def log_message(self, fmt, *args):        # noqa: A003  静默默认访问日志
+        pass
+
+    def _send(self, status: int, body, *, problem_json: bool = False,
+              replay: bool = False):
+        payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type",
+                         "application/problem+json" if problem_json
+                         else "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        if replay:
+            # 幂等重放标记走响应头（PredictResponse 口径：additionalProperties
+            # =false 的响应体不能塞额外字段）
+            self.send_header("Idempotency-Replay", "true")
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def _fail(self, status: int, title: str, detail: str, kind: str = "validation",
+              **extra):
+        self._send(status, problem(status, title, detail, self.path, kind, **extra),
+                   problem_json=True)
+
+    def _read_json(self) -> dict | None:
+        length = int(self.headers.get("Content-Length") or 0)
+        if length == 0:
+            return {}
+        try:
+            return json.loads(self.rfile.read(length).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return None
+
+    def _tenant(self) -> str | None:
+        tenant = self.headers.get("X-Tenant-Id", "")
+        if not TENANT_RE.match(tenant):
+            self._fail(400, "Invalid Tenant",
+                       "X-Tenant-Id 缺失或不符合 ^T-[0-9]{4}$")
+            return None
+        return tenant
+
+    def _idempotency_key(self) -> str | None:
+        key = self.headers.get("Idempotency-Key", "")
+        if not (IDEMPOTENCY_MIN <= len(key) <= IDEMPOTENCY_MAX):
+            self._fail(400, "Invalid Idempotency Key",
+                       f"Idempotency-Key 必填且长度需在 "
+                       f"{IDEMPOTENCY_MIN}–{IDEMPOTENCY_MAX} 之间")
+            return None
+        return key
+
+    def do_POST(self):                        # noqa: N802
+        tenant = self._tenant()
+        if tenant is None:
+            return
+        key = self._idempotency_key()
+        if key is None:
+            return
+        if self.path != "/recommend":
+            self._fail(404, "Not Found", "未知路径", kind="not-found")
+            return
+        body = self._read_json()
+        if body is None:
+            self._fail(400, "Malformed JSON", "请求体不是合法 JSON")
+            return
+        try:
+            status, resp, replay = self.service.idempotent(
+                tenant, key, body,
+                lambda: self.service.recommend(body))
+        except IdempotencyConflict as exc:
+            self._fail(409, "Idempotency Conflict", str(exc),
+                       kind="idempotency-conflict")
+            return
+        except acq.ConfigurationError as exc:
+            self._fail(400, "Configuration Error", str(exc),
+                       kind="configuration")
+            return
+        except (ValueError, TypeError, KeyError) as exc:
+            self._fail(400, "Validation Error", str(exc))
+            return
+        except ContractViolation as exc:
+            self._fail(500, "Contract Violation", str(exc), kind="internal")
+            return
+        except Exception as exc:               # noqa: BLE001  不吞错
+            self._fail(500, "Internal Error", f"{type(exc).__name__}: {exc}",
+                       kind="internal")
+            return
+        self._send(status, resp, replay=replay)
+
+    def do_GET(self):                         # noqa: N802
+        tenant = self._tenant()
+        if tenant is None:
+            return
+        if self.path == "/healthz":
+            self._send(200, {"status": "ok", "tenant": tenant})
+            return
+        m = re.fullmatch(r"/recommendations/([^/]+)", self.path)
+        if not m:
+            self._fail(404, "Not Found", "未知路径", kind="not-found")
+            return
+        try:
+            status, resp = self.service.get_recommendations(m.group(1))
+        except Exception as exc:               # noqa: BLE001
+            self._fail(500, "Internal Error", f"{type(exc).__name__}: {exc}",
+                       kind="internal")
+            return
+        self._send(status, resp, problem_json=(status >= 400))
+
+
+def make_server(service: ActiveLearningService, *, host: str = "127.0.0.1",
+                port: int = 8082) -> ThreadingHTTPServer:
+    """构造服务；``service`` 已完成端口装配（bundle/surrogate/pool_reader/emit）。"""
+
+    class BoundHandler(Handler):
+        pass
+
+    BoundHandler.service = service
+    return ThreadingHTTPServer((host, port), BoundHandler)
+
+
+def main() -> int:                            # pragma: no cover - 手工入口
+    import argparse
+    import os
+    from datahub.lineage import LineageWriter
+    from datahub.pg_store import PostgresStore
+
+    parser = argparse.ArgumentParser(description="active-learning-svc")
+    parser.add_argument("--dsn", default=os.environ.get("DATABASE_URL", ""))
+    parser.add_argument("--tenant", default="T-0001")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8082)
+    args = parser.parse_args()
+    if not args.dsn:
+        print("需要 --dsn 或 DATABASE_URL（事件总线：domain_event 落库）",
+              flush=True)
+        return 2
+    store = PostgresStore.connect(args.dsn, tenant_code=args.tenant)
+    # 事件总线接线：emit -> domain_event（契约门禁在 emit 内）-> 血缘成边
+    sink = pg_event_sink(store, consumers=(LineageWriter(store).consume,))
+    # 端口替身（装配期诚实声明，运行期任务 failed 不静默）：
+    #   bundle 指向未加载的模型工件；surrogate / pool_reader 未注入，
+    #   active_* 与推荐请求将分别以 ConfigurationError / task failed 拒绝。
+    bundle = ModelBundle(model_version="M-v0.0.0",
+                         feature_set_version="FS-v0.0",
+                         dataset_snapshot_id="SNP-00000000-00000000",
+                         registry_id="unloaded", metrics={})
+    svc = ActiveLearningService(bundle, emit=sink)
+    srv = make_server(svc, host=args.host, port=args.port)
+    print(f"active-learning-svc listening on {args.host}:{args.port}",
+          flush=True)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+if __name__ == "__main__":                    # pragma: no cover
+    raise SystemExit(main())

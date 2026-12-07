@@ -335,5 +335,182 @@ class TestIdempotency(unittest.TestCase):
                            lambda: svc.recommend(body(batch_size=5)))
 
 
+class TestPgEventSink(unittest.TestCase):
+    """事件总线适配：emit -> domain_event（pg_store.emit 内含双门禁）。"""
+
+    def _fake_store(self):
+        calls = []
+
+        class _Store:
+            """模拟 pg_store.emit 的第一步：先过 build_envelope 双门禁再落库。"""
+
+            def emit(self, source, event_type, payload,
+                     event_id=None, aggregate_id=None, **kw):
+                from datahub.events import build_envelope
+                build_envelope(source=source, event_type=event_type,
+                               data=payload, tenant_code="T-0001",
+                               tenant_id="1", event_id=event_id,
+                               aggregate_id=aggregate_id)
+                calls.append({"source": source, "type": event_type,
+                              "payload": payload, "aggregate_id": aggregate_id})
+                return {"seq": len(calls)}
+
+        return _Store(), calls
+
+    def test_forwards_with_publisher_and_aggregate(self):
+        from active_learning.service import pg_event_sink
+        store, calls = self._fake_store()
+        sink = pg_event_sink(store)
+        p = {"recommendation_batch_id": "RB-20261207-abcd1234",
+             "candidates": [{"candidate_id": "C-1", "x": [0.0],
+                             "expected_gain": 0.5}],
+             "strategy": "active_ucb", "model_version": "M-v1.0.0"}
+        sink("RecommendationIssued", p)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["source"], "active-learning-svc")
+        self.assertEqual(calls[0]["aggregate_id"],
+                         "RB-20261207-abcd1234")   # 聚合根 = 推荐批次
+        self.assertEqual(calls[0]["payload"], p)
+
+    def test_consumers_get_type_data_envelope(self):
+        from active_learning.service import pg_event_sink
+        store, _ = self._fake_store()
+        seen = []
+        sink = pg_event_sink(store, consumers=(seen.append,))
+        sink("RecommendationIssued", {
+            "recommendation_batch_id": "RB-20261207-abcd1234",
+            "candidates": [{"candidate_id": "C-1", "x": [0.0],
+                            "expected_gain": 0.5}],
+            "strategy": "active_ucb", "model_version": "M-v1.0.0"})
+        self.assertEqual(seen, [{"type": "RecommendationIssued",
+                                 "data": seen[0]["data"]}])
+
+    def test_gate_blocks_out_of_scope_publisher_before_store(self):
+        from active_learning.service import pg_event_sink
+        store, calls = self._fake_store()
+        sink = pg_event_sink(store)
+        with self.assertRaises(Exception):
+            sink("FormulaImported", {"import_batch_id": "IMP-x",
+                                     "row_count": 1})
+        self.assertEqual(calls, [])               # 门禁先于落库，不产生半写
+
+
+class TestHttpRecommend(unittest.TestCase):
+    """HTTP 层：两操作薄映射 + RFC 9457 + 幂等重放头。"""
+
+    H = {"X-Tenant-Id": "T-0001"}
+    _key_n = 0
+
+    @classmethod
+    def _key(cls) -> str:
+        cls._key_n += 1
+        return f"idem-key-{cls._key_n:016d}"
+
+    @classmethod
+    def setUpClass(cls):
+        import threading
+        import urllib.error
+        import urllib.request
+        from active_learning.service import make_server
+
+        cls.urllib = urllib.request
+        cls._http_error = urllib.error.HTTPError
+        svc = make_svc()
+        cls.svc = svc
+        cls.srv = make_server(svc, host="127.0.0.1", port=0)
+        cls.port = cls.srv.server_address[1]
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+
+    def _req(self, method, path, body=None, headers=None):
+        data = json.dumps(body).encode() if body is not None else None
+        req = self.urllib.Request(
+            f"http://127.0.0.1:{self.port}{path}", data=data, method=method)
+        h = {**self.H, "Idempotency-Key": self._key(), **(headers or {})}
+        for k, v in h.items():
+            if v is not None:
+                req.add_header(k, v)
+        if data is not None:
+            req.add_header("Content-Type", "application/json")
+        try:
+            with self.urllib.urlopen(req) as r:
+                return r.status, dict(r.headers), json.loads(r.read())
+        except self._http_error as e:
+            return e.code, dict(e.headers), json.loads(e.read())
+
+    def test_recommend_202_and_get_200(self):
+        status, headers, task = self._req("POST", "/recommend", body())
+        self.assertEqual(status, 202)
+        self.assertEqual(task["status"], "succeeded")
+        self.assertNotIn("Idempotency-Replay", headers)
+        bid = task["result_ref"].split(":", 1)[1]
+        status, _, rec = self._req("GET", f"/recommendations/{bid}")
+        self.assertEqual(status, 200)
+        self.assertEqual(set(rec), {"batch_id", "strategy", "candidates",
+                                    "provenance"})
+
+    def test_idempotent_replay_header_and_conflict(self):
+        key = self._key()
+        s1, h1, t1 = self._req("POST", "/recommend", body(),
+                               headers={"Idempotency-Key": key})
+        s2, h2, t2 = self._req("POST", "/recommend", body(),
+                               headers={"Idempotency-Key": key})
+        self.assertEqual((s1, s2), (202, 202))
+        self.assertEqual(t1["task_id"], t2["task_id"])
+        self.assertNotIn("Idempotency-Replay", h1)
+        self.assertEqual(h2.get("Idempotency-Replay"), "true")
+        s3, _, _ = self._req("POST", "/recommend", body(batch_size=5),
+                             headers={"Idempotency-Key": key})
+        self.assertEqual(s3, 409)
+
+    def test_missing_tenant_and_short_key_400(self):
+        s, _, b = self._req("POST", "/recommend", body(),
+                            headers={"X-Tenant-Id": "nope"})
+        self.assertEqual(s, 400)
+        self.assertTrue(b["type"].endswith("/errors/validation"))
+        s, _, _ = self._req("POST", "/recommend", body(),
+                            headers={"Idempotency-Key": "short"})
+        self.assertEqual(s, 400)
+
+    def test_unknown_path_and_malformed_json(self):
+        s, _, b = self._req("POST", "/nope", body())
+        self.assertEqual((s, b["status"]), (404, 404))
+        # 非法 JSON 体
+        req = self.urllib.Request(
+            f"http://127.0.0.1:{self.port}/recommend",
+            data=b"{not json", method="POST")
+        for k, v in self.H.items():
+            req.add_header(k, v)
+        try:
+            with self.urllib.urlopen(req) as r:
+                code = r.status
+        except self._http_error as e:
+            code = e.code
+        self.assertEqual(code, 400)
+
+    def test_validation_error_is_problem_json(self):
+        s, _, b = self._req("POST", "/recommend", body(batch_size=99))
+        self.assertEqual(s, 400)
+        self.assertEqual(b["title"], "Validation Error")
+
+    def test_healthz_and_404_get(self):
+        s, _, b = self._req("GET", "/healthz")
+        self.assertEqual((s, b["status"]), (200, "ok"))
+        s, _, _ = self._req("GET", "/recommendations/RB-99999999-ffffffff")
+        self.assertEqual(s, 404)
+
+    def test_event_published_via_http_flow(self):
+        before = len(self.svc._published)
+        self._req("POST", "/recommend", body(),
+                  headers={"Idempotency-Key": "idem-key-0000000009"})
+        self.assertEqual(len(self.svc._published), before + 1)
+        etype, payload = self.svc._published[-1]
+        self.assertEqual(etype, "RecommendationIssued")
+        self.assertTrue(payload["recommendation_batch_id"].startswith("RB-"))
+
+
 if __name__ == "__main__":
     unittest.main()
