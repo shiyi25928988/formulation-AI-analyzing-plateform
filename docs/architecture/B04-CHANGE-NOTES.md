@@ -61,6 +61,21 @@ packages/contracts/
 2. **消费者名按一期服务归位**：「QC 服务」→ data-hub-svc 质量规则引擎（§7.1）、「在线推理」→ prediction-svc、「训练编排」→ model-lifecycle-svc（§5.5）——原语义不变，落为具体服务。
 3. **`DriftDetected` 投递语义收敛**：原表「至少一次，允许重复」→ `at-least-once-idempotent`（重复由消费端幂等吸收，语义等价，消除目录中的第三种语义）。
 
+### 4.1 R3.3 补录：`ImportRowRejected`
+
+| # | 决策 | 依据 |
+|---|---|---|
+| 11 | **补录 `ImportRowRejected`（导入行维度阻断明细）**，publisher = `data-hub-svc`，consumers = `model-lifecycle-svc` / `auth-audit-svc`，投递语义 `at-least-once-idempotent` | §3.3 / §7.1 / §16.4 |
+
+补录理由：`FormulaImported` 只带聚合 `blocked_count`，契约注释写「明细进审计」；而 `DataRejected` 的
+payload 是 `experiment_id` 维度的**实验** QC 拒收。导入行的阻断明细原先**无事件可发**，下游（运营看板、
+训练编排）无法通过事件流感知阻断。payload 只带标识与原因码（`import_batch_id` / `line_no` /
+`reason_codes` / `rule_set_version` / `qc_reject_id`），原始行与完整问题明细存失败样本库 `qc_reject`
+（追加写，修正后重导入以新批次追加，原始阻断行不删改）——符合「负结果一等数据」立场。
+
+另修正 `common.schema.json` 的 `ModelVersion` 描述错误：原写「与 `model_registry.registry_id` 对应」，
+但 001 DDL 的 `model_registry` 无 `registry_id` 列，改为 `version`。
+
 ## 5. 本轮发现并解决的问题
 
 ### 5.1 契约自冲突（结构性修正）

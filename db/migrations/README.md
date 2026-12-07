@@ -52,3 +52,24 @@ CI 中由 `.github/workflows/ci.yml` 的 `migrations` job 以 `postgres:16-alpin
 核心：`tenant` `project` `material` `material_batch` `formula` `formula_version`(append-only) `formula_component` `process_condition` `metric_definition` `doe_design` `experiment`(状态机触发器) `test_result` `quality_rule` `prediction_log` `feature_set` `dataset_snapshot` `model_registry` `recommendation` `calib_stat`(F1 物化) `lineage_edge` `audit_event`(分区 append-only)。
 
 枚举口径与架构对齐：`experiment_state`（§6.1 九态）、`fidelity_level`（experiment/simulation/literature，§3.2/§3.4）、`ood_tier`（none/advisory/severe，评审定版）、`interval_level` 仅 0.50/0.70/0.90（§5.2 三档）。
+
+## 003_datahub_event_store.sql（R3.3）
+
+`data-hub-svc` 可运行化所需的存储补齐。接真库时暴露的三处存储缺口：
+
+1. **`domain_event` + `domain_event_chain_head`** —— §16.4 事件信封（10 字段）+ 审计哈希链
+   在库里无处可放。001 的 `audit_event` 是 §8.3 的 actor/action/object_ref 审计，与事件信封
+   **零字段交集**；骨架把两者混成一张表，正是口径错位的根因。003 拆开：信封与哈希链归
+   `domain_event`，`audit_event` 语义不变。哈希链用 `pg_advisory_xact_lock` 按租户串行化。
+2. **`quality_rule` 补 `expression` / `scope_json`，`code`/`description` 更名
+   `rule_id`/`message`** —— §7.1 明确规则按 `rule_id, level, expression, scope, message`
+   存储。没有 `expression` 谓词名存不下、规则无法执行；没有 `scope` 项目/材料体系过滤失效。
+3. **`qc_reject`（追加写）+ `qc_review_queue`** —— B05 的两处内存替身表。失败样本库按
+   「负结果一等数据」立场追加写：修正后重导入以新批次追加，原始阻断行不删改。
+
+四张新表均纳入与 001 同构的 RLS（`app.tenant_id` + FORCE）与三角色最小权限授权。
+
+**约束陷阱**（本轮实测）：`reason_codes` 的非空约束必须用 `cardinality()`，不能用
+`array_length(arr, 1) >= 1` —— 后者对空数组返回 NULL，`NULL >= 1` 判为通过，空数组可写入。
+`scope_json` 的 2 元组约束用 `CASE` 求值，避免 `AND` 短路顺序不保证导致错误类型漂移
+（非数组会落成运行期错误而非 `check_violation`）。

@@ -87,6 +87,7 @@
 | R3 | 2026-12-07 | B05 数据导入 + QC 阻断级规则引擎（R3 单一主矛盾） | `ingest/`（rules / qc / units / importer + 29 项测试）：声明式规则字段对齐 §7.1（谓词白名单无 eval、版本内容寻址、项目/材料体系 scope）；三路处置（放行 / warn 放行 / 阻断进 `qc_reject` 失败样本库）+ `qc_review_queue` 人工复核；QC 报告含行号/规则 ID/规则版本；单位归一保留 raw_value/raw_unit；`FormulaImported` payload 对齐 B04 契约；骨架步骤 1 接正式引擎、快照冻结 `qc_rule_set_version`；阻断文案兼容（骨架 21 项不退化）；七套件 149 项全过 | `072f20c`、`5a66b8c` |
 | R3.1 | 2026-12-07 | R2 保留项 4/6 收口：骨架 step8 接正式门禁 + `model_registry` 单 schema | `skeleton/pipeline.py` step4/step8 改接 `lifecycle.gates.run_register_gate`（G0–G5，口径 production-rel）+ `ModelLifecycleStore.register`（T0），删除骨架自带简化门禁与简化注册行（版本号空间 `SK-xxx` 与生命周期 `MV-xxx` 不冲突），不再发 `ModelPromoted`（晋级属 T3）；`gates.run_register_gate` 增 `train_rows`——修复 G1 在增量重训下的假失败（训练集已变，沿用 `_split` 复现实测 8.19% ≥ 1%）；`lifecycle/store.py` 抽出 `artifact_fingerprint` 单一来源；七套件 153 项全过（skeleton 25，+4） | `f6b95e6`、`8614061` |
 | R3.2 | 2026-12-07 | R2 保留项 2/3 收口：迁移实机执行验证 + CI 接入 | `db/migrations/verify/`（`run_verify.sh` + A/B、C/D 两份断言 SQL + README）：`up → 断言 → down → up → 断言` 全绿（PG 16.14，22 项行为断言 × 2 轮 + down 干净检查，退出码 0）；**执行验证揪出两处静态校验漏掉的真实缺陷**——① `calib_stat.window` 撞 PostgreSQL 保留字，`CREATE TABLE` 直接语法报错（001 此前根本无法在真实库执行），改名 `window_label` 并同步 F01/F02 详设；② `001.down.sql` 的 `REVOKE ON SCHEMA app` 排在 `DROP SCHEMA app` 之后导致回滚必失败，权限撤销前移。CI：`.github/workflows/ci.yml` 三 job（`suites` 七套件 + 契约校验 / `migrations` PG 16 执行验证 / `redline` 数据红线扫描）；`.github/scripts/run_suites.py` 固化 canary 与 contracts 的目录差异并带 `--expect 153` 防测试被静默删减；`.github/scripts/check_redline.py` 扫描数据/权重/密钥扩展名与迁移脚本凭据字面量；七套件 153 项全过 | `dfcac1c`、`4ae5934` |
+| R3.3 | 2026-12-07 | data-hub-svc 可运行化：真 PostgreSQL + HTTP + 运行时契约门禁 | migration 003（`domain_event` 信封与哈希链、`quality_rule` 补 `expression`/`scope_json` 并更名 `rule_id`/`message`、`qc_reject` 追加写、`qc_review_queue`）；`datahub/` 六文件（mapping / events / pg_store / rule_repo / service / 57 项测试）；契约补录 `ImportRowRejected`；修 8 处运行时契约违规（校验器只校验契约文件、不校验代码发出的 payload）；ID 口径全面对齐契约（`M-vX.Y.Z` / `SNP-YYYYMMDD-xxxxxxxx` / uuid）；规则集指纹改按 `rule_id` 排序（落表后行序不保证，原实现会让「规则版本随快照冻结」失效）；八套件 210 项 + 迁移 97 项断言全过 | 待回填 |
 
 **R1 具体完成**：4+1 视图矩阵与进程/开发/场景视图；超时预算与三条关键时序；10 项 FMEA 与 AI 静默失败防护；四级降级、事件目录与强弱一致边界；离线回放验证方法、故障注入与 go/no-go 检查单；代码依赖方向、walking skeleton、RLS 落地、扩展-收缩迁移、fitness function、RACI。**未改变** v2.0 的任何架构立场与 MVP 范围。
 
@@ -94,17 +95,17 @@
 
 ---
 
-## 6. 下一轮（R3.3）建议
+## 6. 下一轮（R3.4）建议
 
-> R3 首轮 B05、R3.1 保留项 4/6、R3.2 保留项 2/3 均已交付（见 §5 迭代记录）；R2 验收汇总见 `docs/architecture/R2-ACCEPTANCE-SUMMARY.md` §7。
+> R3 首轮 B05、R3.1 保留项 4/6、R3.2 保留项 2/3、R3.3 data-hub-svc 可运行化均已交付（见 §5 迭代记录）；R2 验收汇总见 `docs/architecture/R2-ACCEPTANCE-SUMMARY.md` §7。
 
-**已完成**：B05（数据导入 + QC 阻断级规则引擎）；保留项 4（骨架 step8 接正式门禁）与保留项 6（`model_registry` 单 schema）；保留项 2（001/002 迁移实机执行验证）与保留项 3（CI 接入）——**R2 六项保留项中 1/2/3/4/6 已闭环，仅剩 5（替身口径替换，长期项）**。
+**已完成**：B05（数据导入 + QC 阻断级规则引擎）；保留项 4/6（骨架正式门禁 + `model_registry` 单 schema）；保留项 2/3（迁移实机执行验证 + CI 接入）——**R2 六项保留项中 1/2/3/4/6 已闭环，仅剩 5（替身口径替换，长期项）**；R3.3 交付首个可运行服务 `datahub/`（真 PostgreSQL + HTTP + 运行时契约门禁）。
 
-**下一主矛盾**：**工程师用不上**——平台验证能力与数据链路已齐，短板转为可用性。建议 R3.3 以 **B08**（前端信息架构与页面原型：配方工作台 / Pareto 图 / 实验台，P1）为单一主矛盾。
+**下一主矛盾**：**其余八个服务仍只有契约**。R3.3 验证了「契约 → 可运行」的路径（并暴露五类只有接真库才看得见的问题），但 `prediction-svc` / `optimization-svc` / `active-learning-svc` / `experiment-svc` / `auth-audit-svc` / `model-lifecycle-svc` / `knowledge-svc` / `generation-svc` 尚无实现。建议 R3.4 沿同一切片推进 **experiment-svc**（九态状态机 + 结果回写，与 `datahub` 共享主数据与事件流），其后 `prediction-svc`（provenance 三元组必返是契约红线）。
 
-**其后**：B10 权限矩阵细表 + RLS 策略细表测试（P2；本次 `db/migrations/verify/` 的 C/D 组断言已把 RLS 与三组角色行为基线固定，可直接作回归底座）、B11 气隙离线包与三层回滚演练（P2）、B13 剩余的 import-linter 与 OpenAPI diff。
+**B08 前端的前提已具备但仍非首选**：前端接在真实 API 上才有意义，而目前只有 data-hub 一条链路可接；建议至少再有 prediction + experiment 两条再开 B08。
 
-**R3 全程不做**：真实数据接入测试环境、多租户管理 UI、LIMS 对接、知识图谱、生成模型、GNN、私有 LLM。
+**其后**：B10 权限矩阵细表 + RLS 策略细表测试（P2；`db/migrations/verify/` 的 C/D/G/H 组断言已把 RLS 与三组角色行为基线固定，可直接作回归底座）、B11 气隙离线包与三层回滚演练（P2）、B13 剩余的 import-linter 与 OpenAPI diff、`lineage_edge` 血缘写入（§7.3，验收硬指标「溯源完整率 100%」依赖它，目前零代码）。
 
 **R3 全程不做**：真实数据接入测试环境、多租户管理 UI、LIMS 对接、知识图谱、生成模型、GNN、私有 LLM。
 

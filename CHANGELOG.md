@@ -5,6 +5,35 @@
 
 ---
 
+## [R3.3 · data-hub-svc 可运行化：真 PostgreSQL + HTTP + 运行时契约门禁] · 2026-12-07
+
+**主矛盾**：9 个服务此前只有纸面契约，零实现——无 HTTP 层、无数据库驱动。接真库暴露五类静态校验与内存替身都看不见的问题。
+
+### 新增
+
+- `db/migrations/003_datahub_event_store.sql` + `.down.sql`：`domain_event`（§16.4 信封 10 字段 + 审计哈希链 + 幂等键）、`domain_event_chain_head`（`pg_advisory_xact_lock` 串行化）、`quality_rule` 补 `expression`/`scope_json` 并更名 `rule_id`/`message`、`qc_reject`（追加写）、`qc_review_queue`；四表纳入 RLS 与三角色授权
+- `db/migrations/verify/003_assertions.sql` + `003_rls_assertions.sql`：E 结构口径 / F 追加写与幂等与约束 / G RLS 隔离 / H 角色权限
+- `datahub/`：`mapping`（列映射，拦未知列与缺必填，numeric 走 `Decimal`）、`events`（信封构造 + 运行时 payload 契约校验）、`pg_store`（psycopg 可选依赖，RLS 上下文只设 `app.tenant_id` 不做应用层过滤）、`rule_repo`（`quality_rule` 落表 + 快照冻结）、`service`（标准库 HTTP 三操作）、57 项测试
+- 契约补录 `ImportRowRejected`（导入行维度阻断明细；`FormulaImported` 只有聚合 `blocked_count`，明细原先无事件可发）
+
+### 修复
+
+- **`quality_rule` 缺 `expression` 与 `scope` 两列**（§7.1 明确按 `rule_id, level, expression, scope, message` 存储）：规则无法执行、无法按项目/材料体系过滤
+- **8 处运行时契约违规**（契约校验器只校验契约文件，不校验代码发出的 payload）：`FormulaVersionCreated` 发 `{"count": N}`、`DatasetSnapshotFrozen` 三字段名全错、`RecommendationIssued` 结构不对、`ExperimentCompleted` 缺两必填、`DataAccepted` 缺 `dataset_snapshot_id` 且 publisher 写成 `auth-audit-svc`、`ModelTrained` 缺 `model_version_of`/`metrics`（两处）、`DataRejected` 从不发出
+- **ID 口径全面对齐契约**：`SK-001`/`MV-001` → `M-v<major>.<minor>.<patch>`，`DATA-xxxxxxxx` → `SNP-YYYYMMDD-xxxxxxxx`，`qc_reject` 主键 → uuid；骨架与生命周期共用版本号空间
+- **规则集指纹依赖元组顺序**：落表后行序不保证，同一份规则集重载算出不同版本，「规则版本随快照冻结」失效；改为按 `rule_id` 排序后计算
+- **契约 `ModelVersion` 描述错误**：「与 `model_registry.registry_id` 对应」——DDL 无该列，改为 `version`
+- **本轮 DDL 自身缺陷**：`array_length('{}', 1)` 返回 NULL 使 `NULL >= 1` 判通过，空 `reason_codes` 可写入失败样本库；改用 `cardinality()`。scope 的 CHECK 改 `CASE` 求值，避免 `AND` 短路顺序不保证导致错误类型漂移
+- **`pg_store` 无限递归**：`transaction()` 取 `tenant_id`，而 `tenant_id` 解析自己又开事务
+
+### 验证
+
+- 八套件 **210 项全过**（datahub 57 新增）
+- 迁移执行验证 **97 项断言全过**（原 55），`up → 断言 → down 干净 → 二次 up → 再断言`，rc=0
+- 契约校验器五类 PASS；数据红线零违例（103 个受控文件）
+
+---
+
 ## [R3.2 · 保留项 2/3 收口：迁移实机执行验证 + CI 接入] · 2026-12-07
 
 **主题**：把「静态校验通过」升级为「真实 PostgreSQL 上跑通并可回滚」，并把全部验证能力交给 CI 守护。

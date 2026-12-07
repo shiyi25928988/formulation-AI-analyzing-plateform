@@ -25,6 +25,12 @@
 `RuleSet.override()` 生成新版本；骨架快照 `dataset_snapshot.qc_rule_set_version` 冻结当时版本，
 训练可复现。事件 `FormulaImported` payload 严格对齐 B04 契约（`import_batch_id / row_count / blocked_count`）。
 
+**R3.3 补录**：导入行的阻断明细发 `ImportRowRejected`（`import_batch_id / line_no / reason_codes / rule_set_version / qc_reject_id`）——此前 `FormulaImported` 只有聚合 `blocked_count`，明细无事件可发；`DataRejected` 是 `experiment_id` 维度的**实验** QC 拒收，两者不可互换。明细存失败样本库 `qc_reject`（003 DDL，追加写）。
+
+**行键与 DDL 列名对齐**：写 `qc_reject` / `qc_review_queue` 用 `import_batch_id`（003 DDL 列名），不是 `batch_id`——行内的 `row["batch_id"]` 是**材料批次**，另一概念。
+
+**规则集版本与顺序无关**：指纹按 `rule_id` 排序后计算（落表后数据库返回行序不保证，原实现会让同一份规则集重载算出不同版本，「规则版本随快照冻结」失效）。`rules` 元组顺序只影响QC 报告的呈现次序（默认集按 R 阻断 → W 告警 → H 提示排列）。
+
 ## 运行
 
 ```bash
