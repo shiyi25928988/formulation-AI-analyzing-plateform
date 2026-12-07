@@ -5,6 +5,24 @@
 
 ---
 
+## [R3.1 · 保留项 4/6 收口：骨架 step8 接正式门禁 + model_registry 单 schema] · 2026-12-07
+
+**主题**：消除「两套门禁 + 两套 model_registry schema」并存——骨架 step4/step8 统一走 lifecycle 门禁与注册表。
+
+**变更**
+- `skeleton/pipeline.py`：step4/step8 改接 `lifecycle.gates.run_register_gate`（G0–G5，口径 `production-rel`）+ `ModelLifecycleStore.register`（T0）；删除骨架自带「RMSE 漂移 ≤0.5×噪声」简化门禁与简化注册行；版本号空间改 `SK-xxx`（与生命周期 `MV-xxx` 不冲突）；不再发 `ModelPromoted`（晋级属 T3 语义）
+- `lifecycle/gates.py`：`run_register_gate` 增 `train_rows` 参数——G1 按实际训练行复现
+- `lifecycle/store.py`：新增模块级 `artifact_fingerprint`（单一事实来源），`LifecyclePipeline._artifact_fingerprint` 委托之
+- `skeleton/run_skeleton.py`：演示输出打印门禁规则与口径
+
+**修复**
+- **G1 口径缺陷**：增量重训的训练集与首轮 `_split` 不同（新增回写样本 + 评估集跨代固定），沿用 `_split` 复现会把「数据变了」误判为「不可复现」（实测相对差异 8.19% ≥ 1% 阈值 → 门禁假失败）；显式传 `train_rows` 后 G1 PASS
+
+**验证**
+- 七套件 **153 项全过**（skeleton 25，新增 4 项：step8 全门禁 production-rel、G1 实际训练行、门禁失败不入册 + `ModelGateFailed`、注册表单 schema 无 legacy 字段）；契约校验器五类 PASS；数据红线零违例
+
+---
+
 ## [R3 · B05 数据导入 + QC 阻断级规则引擎] · 2026-12-07
 
 **主题**：R3 首轮单一主矛盾 B05 落地——把「导入 + 阻断级 QC」从骨架替身变成可配置、可测试、可审计的正式引擎。

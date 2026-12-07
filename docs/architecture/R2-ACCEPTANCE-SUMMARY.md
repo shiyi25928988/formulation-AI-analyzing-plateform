@@ -73,9 +73,9 @@
 | 1 | ~~**greedy 策略基线未过回放门禁**~~ **已于 R2.8 闭环（2026-11-25）** | 不影响推荐主线，但基线对比表不完整 | 复检发现并修复：①合成世界未实现设计意图（历史偏采样未实现、窄脊外噪声通道可达标）——修正为工艺禁忌区零覆盖 + 窄脊居深角；②回放框架 bug——每轮重训丢弃 T0 历史；③采集函数点估计量纲淹没不确定性项——改为利用 + 外推感知 novelty（bagged std 对「覆盖区包围的空洞」失灵的教训如实记录于 `strategies.py`）。24 种子三门禁全过，见 §4 R2.8 复检注记 |
 | 2 | **Docker 执行验证待跑**（001/002 up→down→up） | 静态校验已过，但未在真实 PG 实例执行 | 有 Docker/PG 环境即补，CI 化后随 B08 落 |
 | 3 | **CI 未接入**（B08 中「契约测试接 CI」部分） | 六套件回归目前靠本地手动跑 | R2 验证能力已齐（四套件 + 校验器），编排待 CI 环境 |
-| 4 | **骨架 step8 简化门禁未改造** | `skeleton/pipeline.py` 步骤 8 仍走 B03 简化口径，与 `lifecycle/` 正式流水线并存（演示 vs 正式） | 已在代码注释标注；建议下一轮将 step8 改造为 lifecycle 编排器调用并删重复逻辑 |
+| 4 | ~~**骨架 step8 简化门禁未改造**~~ **已于 R3.1 闭环（2026-12-07）** | ~~步骤 8 仍走 B03 简化口径，与 `lifecycle/` 正式流水线并存~~ | step4/step8 统一走 `lifecycle.gates.run_register_gate`（G0–G5，production-rel）+ `ModelLifecycleStore.register`；骨架简化门禁删除；`gates.run_register_gate` 增 `train_rows` 修复 G1 在增量重训下的假失败（实测 8.19% ≥ 1%） |
 | 5 | **骨架替身口径清单**（未替换为生产实现） | artifact 哈希=指标指纹；影子观察量=prediction_log 计数；灰度=比例判定函数；C2/T2=中位偏差替身（生产 KS 检验）；OOD=包络替身 | 全部在模块 docstring 与模型卡 §6 如实记录，生产替换接口不变 |
-| 6 | **双 schema 暂存于 model_registry**（骨架行 vs 生命周期行字段不同） | 仅合成演示环境存在 | 正式实现（migration 002 之后的真实库）不会出现；骨架收口时清理 |
+| 6 | ~~**双 schema 暂存于 model_registry**~~ **已于 R3.1 闭环（2026-12-07）** | ~~骨架行 vs 生命周期行字段不同~~ | 骨架行统一由 `ModelLifecycleStore.register` 建立；版本号空间 `SK-xxx` 与生命周期 `MV-xxx` 分开；`TestRegistrySingleSchema` 断言无 legacy 字段 |
 
 ## 7. 遗留 backlog 与下一阶段建议
 

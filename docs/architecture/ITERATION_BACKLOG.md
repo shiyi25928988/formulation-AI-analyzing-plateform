@@ -85,6 +85,7 @@
 | R2.7 | 2026-11-25 | R2 阶段性验收汇总（`docs/architecture/R2-ACCEPTANCE-SUMMARY.md`） | 范围 R2.1–R2.6d（28 提交）；验收结论**通过（有保留项）**：7 项 backlog 落地（P0 全清）、全量回归 120 项全过、架构立场与数据红线零违例；交付全景（R2 代码增量 40 文件 / +6136 行）+ 六项可对外引用证据 + ADR 执行对照；六项保留项如实记录（greedy 未过、Docker 验证待跑、CI 未接、骨架 step8 未改造、替身口径清单、双 schema 暂存）；R3 主矛盾建议 B05 | `5114c57` |
 | R2.8 | 2026-11-25 | R2.7 保留项 1 复检闭环：greedy 基线过回放门禁 | **三项根因修复**：①合成世界未实现设计意图——`generate_history` 文档声明「一半偏向高温高固化剂」但代码纯均匀采样（补实现：趋势区偏好 + 工艺禁忌区 temp>165×fill>60 整片零覆盖），且窄脊外噪声通道可达标（填料×温度系数 0.11→0.05 关闭通道，窄脊移至禁忌区深角 temp 175-190 × fill 95-120、加成 +18）；②回放框架 bug——每轮重训只累积新揭示点、把 T0 冻结历史丢弃（`run_replay` 增 `init_X/init_y`，重训=历史+新揭示，§17.2 步骤 2 口径）；③采集函数点估计量纲（~30）淹没不确定性项（~几）且 bagged std 对「覆盖区包围的空洞」失灵（窄脊 std 3.26 < 池均值 3.51，实测教训）——改为利用项归一化 + 外推感知 novelty（到最近已标注点距离，β=0.8），设计依据记入 `strategies.py` docstring；**24 种子权威报告三门禁全过**：对 random 降 68.4%（CI [19.9%, 75.7%]）、对 historical 降 87.5%（CI [69.0%, 88.0%]）、**对 greedy 降 64.7%（CI [28.7%, 79.1%]）**，active_ucb 中位 3 轮 / 24 种子全达标；快照 `synthetic-baseline-2026-11-25.md/.json`；验收汇总 §4/§6 同步 R2.8 复检注记；六套件回归 120 项全过 | `71f21c3`、`af1953b` |
 | R3 | 2026-12-07 | B05 数据导入 + QC 阻断级规则引擎（R3 单一主矛盾） | `ingest/`（rules / qc / units / importer + 29 项测试）：声明式规则字段对齐 §7.1（谓词白名单无 eval、版本内容寻址、项目/材料体系 scope）；三路处置（放行 / warn 放行 / 阻断进 `qc_reject` 失败样本库）+ `qc_review_queue` 人工复核；QC 报告含行号/规则 ID/规则版本；单位归一保留 raw_value/raw_unit；`FormulaImported` payload 对齐 B04 契约；骨架步骤 1 接正式引擎、快照冻结 `qc_rule_set_version`；阻断文案兼容（骨架 21 项不退化）；七套件 149 项全过 | `072f20c`、`5a66b8c` |
+| R3.1 | 2026-12-07 | R2 保留项 4/6 收口：骨架 step8 接正式门禁 + `model_registry` 单 schema | `skeleton/pipeline.py` step4/step8 改接 `lifecycle.gates.run_register_gate`（G0–G5，口径 production-rel）+ `ModelLifecycleStore.register`（T0），删除骨架自带简化门禁与简化注册行（版本号空间 `SK-xxx` 与生命周期 `MV-xxx` 不冲突），不再发 `ModelPromoted`（晋级属 T3）；`gates.run_register_gate` 增 `train_rows`——修复 G1 在增量重训下的假失败（训练集已变，沿用 `_split` 复现实测 8.19% ≥ 1%）；`lifecycle/store.py` 抽出 `artifact_fingerprint` 单一来源；七套件 153 项全过（skeleton 25，+4） | 待回填 |
 
 **R1 具体完成**：4+1 视图矩阵与进程/开发/场景视图；超时预算与三条关键时序；10 项 FMEA 与 AI 静默失败防护；四级降级、事件目录与强弱一致边界；离线回放验证方法、故障注入与 go/no-go 检查单；代码依赖方向、walking skeleton、RLS 落地、扩展-收缩迁移、fitness function、RACI。**未改变** v2.0 的任何架构立场与 MVP 范围。
 
@@ -92,15 +93,15 @@
 
 ---
 
-## 6. 下一轮（R3.1）建议
+## 6. 下一轮（R3.2）建议
 
-> R3 首轮 B05 已交付（见 §5 迭代记录）；R2 验收汇总见 `docs/architecture/R2-ACCEPTANCE-SUMMARY.md` §7。
+> R3 首轮 B05、R3.1 保留项 4/6 均已交付（见 §5 迭代记录）；R2 验收汇总见 `docs/architecture/R2-ACCEPTANCE-SUMMARY.md` §7。
 
-**已完成**：B05（数据导入 + QC 阻断级规则引擎）。DoD 三项均达成——规则可配置可测试（29 项测试）、三路处置与 §7.1 / 九态状态机对齐、骨架步骤 1 替身收口。
+**已完成**：B05（数据导入 + QC 阻断级规则引擎）；保留项 4（骨架 step8 接正式门禁）与保留项 6（`model_registry` 单 schema）——两套门禁与两套 schema 并存的歧义已消除。
 
-**下一主矛盾候选**：R2 保留项中的骨架 step8 接 lifecycle 正式门禁与 `model_registry` 双 schema 合并（保留项 3、4，互相依赖）——两套门禁长期并存的风险最高，建议先收口再接 CI（B13）。其后为 B08 前端原型、B10 权限矩阵细表。
+**下一主矛盾**：**验证能力自动化**——七套件 153 项 + 契约校验器目前仍靠本地手动跑（保留项 3 / B13）。建议 R3.2 以 CI 接入为单一主矛盾：GitHub Actions 覆盖七套件 + 校验器（canary / contracts 必须在各自目录内跑），顺带把 Docker 执行验证（保留项 2）纳入 PG service 容器一次性收口。
 
-**备选**：B08 契约测试接入 CI（七套件 + 校验器已齐，剩流水线编排，等 CI 环境就绪）；B10 权限矩阵细表（可与 B05 数据面共享夹具）。
+**其后**：B08 前端信息架构与原型（P1）、B10 权限矩阵细表 + RLS 策略测试（P2）、B11 气隙离线包与回滚演练（P2）。
 
 **R3 全程不做**：真实数据接入测试环境、多租户管理 UI、LIMS 对接、知识图谱、生成模型、GNN、私有 LLM。
 

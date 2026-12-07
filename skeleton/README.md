@@ -7,7 +7,7 @@
 
 ```bash
 python skeleton/run_skeleton.py      # 十步演示（退出码 0 = 闭环打通）
-python skeleton/test_skeleton.py -v  # 21 项十步验收断言
+python skeleton/test_skeleton.py -v  # 25 项十步验收断言
 ```
 
 零第三方依赖；合成数据全部复用 `tests/replay` 的合成材料世界（单一事实来源，
@@ -20,11 +20,11 @@ python skeleton/test_skeleton.py -v  # 21 项十步验收断言
 | 1 | 脱敏配方 CSV → 导入 + 阻断级 QC | `step1_import`（已接 B05 `ingest/` 正式引擎：规则集判定 + 三路处置 + 失败样本库 + QC 报告；快照冻结规则版本；`qc_check_row` 仅保留兼容签名） | §7.1 / B05 |
 | 2 | 版本化快照 + 单位归一 | `step2_snapshot`（快照 append-only，归一声明入元数据） | §3.5 |
 | 3 | 特征工厂固定 feature_set_version | `step3_feature_set`（清单+归一参数的稳定哈希，可复现） | §5.1 / ADR-04 |
-| 4 | 双指标训练 + conformal 校准 | `step4_train`（tg_like + lap_shear_like；split-conformal 三档 0.50/0.70/0.90） | §5.2 |
+| 4 | 双指标训练 + conformal 校准 | `step4_train`（tg_like + lap_shear_like；split-conformal 三档 0.50/0.70/0.90；训练后走 G0–G5 门禁 + T0 注册） | §5.2 / §5.5 |
 | 5 | 单点预测：数值+区间+溯源+OOD | `step5_predict`（provenance 三元组必返；advisory 标记不直接采纳；severe 拒答无数值；预测落 append-only 日志） | §4.3 |
 | 6 | 约束过滤下的批次推荐 | `step6_recommend`（可行性+原材料可得+未做过过滤；不确定性采样；推荐带 provenance） | §5.4 |
 | 7 | 录入实验结果 → QC → 新快照 | `step7_writeback`（九态状态机逐态迁移；QC 不过→REJECTED 进失败样本库，原因留档不回退） | §6.1 |
-| 8 | 触发重训，门禁通过 → 新版本 | `step8_retrain`（固定评估集可比；门禁不过→`ModelGateFailed` 拒绝晋升） | §5.5 |
+| 8 | 触发重训，门禁通过 → 新版本 | `step8_retrain`（固定评估集可比；门禁单一来源 `lifecycle.gates.run_register_gate`，production-rel 口径；不过=不入册 + `ModelGateFailed`，旧版本继续服务） | §5.5 / B09 |
 | 9 | 下一轮推荐与上一轮不同 | `step9_compare`（同点位预测更新 + top1 候选变化 + 模型版本递进） | B03 验收 |
 | 10 | 全过程审计可反查 | `step10_audit`（sha256 哈希链逐条可验、可发现篡改；按推荐 id 反查时间线） | §16 / §18.2 |
 
@@ -43,9 +43,11 @@ python skeleton/test_skeleton.py -v  # 21 项十步验收断言
 | 内存存储（仅验语义） | `db/migrations` PostgreSQL + RLS（B01 DDL 为准） |
 | bagged CART 代理 | LightGBM/XGBoost 多任务 + 生产 conformal（B07 特征工厂） |
 | OOD 包络替身 | §5.3 生产 OOD 检测器 |
-| 门禁 = 固定评估集 RMSE 漂移 ≤ 0.5×噪声底噪 | §5.5 多指标 + 历史留出 + 充分样本相对比较 |
 | 单条实验回写 | DoE 批次 + LIMS/ELN 对接（experiment-svc） |
 
-> 门禁简化说明：小样本（train_n≈10）下单样本重训的评估噪声大于模型收益，
-> 相对阈值（×1.1）会把重训噪声误判为劣化；骨架采用「漂移 ≤ 0.5×测量噪声底噪」
-> 的绝对容忍带，并如实记录 RMSE 前后值。
+> **门禁已收口（R3.1，保留项 4/6）**：step4/step8 不再自带「RMSE 漂移 ≤0.5×噪声」
+> 简化门禁，统一走 `lifecycle.gates.run_register_gate`（G0–G5，口径 `production-rel`）；
+> `model_registry` 行统一由 `ModelLifecycleStore.register` 建立，骨架简化行与生命周期行
+> 的双 schema 已消除。G1 可复现性按**本次实际训练行**复现——增量重训的训练集与首轮
+> `_split` 不同，沿用 `_split` 会把「数据变了」误判为「不可复现」（实测 8.19% ≥ 1%）。
+> 仍属替身的部分见 `lifecycle/pipeline.py` docstring（artifact 校验和、影子观察量、灰度分流）。

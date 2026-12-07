@@ -9,12 +9,12 @@
 - Git（`.gitattributes` 已统一 LF，Windows 下无需额外配置）
 - 可选：Docker（保留项 2 用）；无 Docker 时的备选见保留项 2
 
-## 测试基线（切换前 120 项；2026-12-07 复跑七套件 149 项全过）
+## 测试基线（切换前 120 项；2026-12-07 复跑七套件 153 项全过）
 
 | 套件 | 数量 | 运行方式（注意目录差异） |
 |---|---|---|
 | lifecycle | 42 | 仓库根：`python -m unittest discover -s lifecycle -q` |
-| skeleton | 21 | 仓库根：`python -m unittest discover -s skeleton -q` |
+| skeleton | 25 | 仓库根：`python -m unittest discover -s skeleton -q` |
 | canary | 16 | **必须在 `canary/` 目录内**：`python -m unittest test_canary -q` |
 | features | 13 | 仓库根：`python -m unittest discover -s features -q` |
 | replay | 10 | 仓库根：`python -m unittest discover -s tests/replay -q`（若 discover 失败则进目录直跑 `test_replay`） |
@@ -47,17 +47,16 @@
 - Python 3.13、零依赖，workflow 极简
 - 完成后 `R2-ACCEPTANCE-SUMMARY.md` §6 保留项 3 标记闭环
 
-### 3. [ ] 保留项 4：骨架 step8 改造，接入 lifecycle 正式门禁
+### 3. [x] 保留项 4：骨架 step8 改造，接入 lifecycle 正式门禁（已交付，2026-12-07）
 
-- `skeleton/pipeline.py` 步骤 8 现为简化门禁（双口径阈值 skeleton-abs ≤0.5×噪声），与 `lifecycle/gates.py` 的 G0–G5 正式门禁并存
-- 改接 `run_register_gate`（或至少对齐 production-rel 口径），消除两套门禁并存歧义
-- 注意保持 R2.8 已固化的 `exclude_from_train` 跨代逻辑；回归须 120 项全过
+- step4/step8 统一走 `lifecycle.gates.run_register_gate`（G0–G5，口径 production-rel）+ `ModelLifecycleStore.register`；骨架自带简化门禁已删除
+- `exclude_from_train` 跨代逻辑保持；G1 按本次实际训练行复现（`train_rows` 参数，修复增量重训假失败）
+- 回归 153 项全过（skeleton 25）
 
-### 4. [ ] 保留项 6：model_registry 双 schema 暂存合并（依赖上一项）
+### 4. [x] 保留项 6：model_registry 双 schema 暂存合并（已交付，2026-12-07）
 
-- `skeleton/store.py` 骨架行（简化字段）与 `lifecycle/store.py` 生命周期行（DDL 全字段）并存
-- 合并为单一 schema：骨架管线统一走 lifecycle store 建行
-- 与保留项 4 联动，宜同批处理
+- 骨架行统一由 `ModelLifecycleStore.register` 建立，字段与生命周期行一致（`model_version / model_stage / gate_report / metrics_json` 等）
+- 骨架版本号空间 `SK-xxx`，与生命周期编排 `MV-xxx` 不冲突；`TestRegistrySingleSchema` 断言无 legacy 字段
 
 ### 5. [ ] 保留项 5：替身口径清单替换为生产实现（长期项，一期不实现）
 
@@ -70,11 +69,11 @@
 - 迭代规则：立场稳定（§1 排序 / ADR-01/02/03/12 变更需评审）、先证据后实现、文档与代码同批提交、每轮只解一个主矛盾、数据红线不可协商
 - **R3 全程不做**：真实数据接入、多租户 UI、LIMS 对接、知识图谱、生成模型、GNN、私有 LLM
 
-### 7. [ ] 下一轮接续点（R3.1 建议）
+### 7. [ ] 下一轮接续点（R3.2 建议：CI + Docker 验证）
 
-- 先收口保留项 3 + 4：骨架 step8 接 lifecycle 正式门禁，并把 `model_registry` 双 schema 合并为单一 schema（两者互相依赖，不宜拆开）
-- 再接 CI（保留项 3 / B13）：workflow 覆盖七套件 + 契约校验器，运行目录差异照抄上表
-- 其后为 B08 前端原型、B10 权限矩阵细表
+- CI 接入（保留项 3 / B13）：workflow 覆盖七套件 + 契约校验器，运行目录差异照抄上表（canary、contracts 必须在各自目录内跑）
+- 顺带把 Docker 执行验证（保留项 2）纳入 CI 的 PG service 容器一次性收口：001/002 up→down→up + 触发器/RLS 行为验证
+- 其后为 B08 前端原型、B10 权限矩阵细表、B11 气隙离线包
 
 ## 提交与协作惯例（不可协商）
 
