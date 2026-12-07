@@ -95,7 +95,7 @@
 
 **R1 收尾校对**：全文通读修正十余处问题——章节引用错误（§6.4→§12）、ADR 增量说明与实际条目对齐、补齐被正文引用却未定义的表（`material_batch`、`recommendation`）、术语数量与实际对齐、错别字与技术表述修正；明细见 `CHANGELOG.md` v2.1「修订（全文校对）」小节。
 
-| R3.6 | 2026-12-07 | lineage_edge 血缘写入：事件推导 + 双向查询 + 溯源完整率 | `datahub/lineage.py`（DERIVATIONS 五类事件 → 边、只消费契约 payload 真实字段；consume 事件消费式写边 + 先查后插幂等；record_snapshot_sources 冻结补录 derived_from——payload 不带来源行清单、只有冻结现场知道；trace 双向 BFS 环安全 + depth 截断；audit 溯源完整率三段必需边核对）；service import/freeze 就地消费 + 两个血缘只读 HTTP 端点；边方向约定「下游消费者 → 上游来源」单一导出两方向语义；无迁移（001 已有表 + 双向索引 + RLS）；40 项测试并入 datahub 套件（97）；CI 十套件 335 项全过；验收硬指标「溯源完整率 100%」从零代码变为可测 | 待回填 |
+| R3.6 | 2026-12-07 | lineage_edge 血缘写入：事件推导 + 双向查询 + 溯源完整率 | `datahub/lineage.py`（DERIVATIONS 五类事件 → 边、只消费契约 payload 真实字段；consume 事件消费式写边 + 先查后插幂等；record_snapshot_sources 冻结补录 derived_from——payload 不带来源行清单、只有冻结现场知道；trace 双向 BFS 环安全 + depth 截断；audit 溯源完整率三段必需边核对）；service import/freeze 就地消费 + 两个血缘只读 HTTP 端点；边方向约定「下游消费者 → 上游来源」单一导出两方向语义；无迁移（001 已有表 + 双向索引 + RLS）；40 项测试并入 datahub 套件（97）；CI 十套件 335 项全过；验收硬指标「溯源完整率 100%」从零代码变为可测 | `773a942`、`6ecbf5a` |
 
 ---
 
