@@ -5,6 +5,28 @@
 
 ---
 
+## [R3.2 · 保留项 2/3 收口：迁移实机执行验证 + CI 接入] · 2026-12-07
+
+**主题**：把「静态校验通过」升级为「真实 PostgreSQL 上跑通并可回滚」，并把全部验证能力交给 CI 守护。
+
+**新增**
+- `db/migrations/verify/run_verify.sh`：`up 001 → up 002 → 断言 A+B → 断言 C+D → down 002 → down 001 → 验证 down 干净 → 二次 up → 重跑断言`，一条命令；支持 Docker 一次性容器（`PG_IMAGE` 可指定镜像）与已有实例（`DATABASE_URL`）两种模式
+- `db/migrations/verify/001_002_assertions.sql`：A 结构口径（24 表 / 10 枚举 / 九态·五阶段·三级·三档 / 20 表 FORCE RLS / 4 触发器 / 3 组角色 NOLOGIN / 3 分区）+ B 状态机与追加写（九态白名单、T0 起步、追加写、分区路由、T1–T5）
+- `db/migrations/verify/001_002_rls_assertions.sql`：C RLS 隔离 + D 角色权限（`SET ROLE` 到非超管后断言——superuser 绕过 RLS）
+- `.github/workflows/ci.yml`：三 job `suites` / `migrations` / `redline`
+- `.github/scripts/run_suites.py`：固化 canary 与 contracts 的运行目录差异，带 `--expect 153` 防测试被静默删减
+- `.github/scripts/check_redline.py`：数据红线只读扫描（数据/权重/密钥扩展名 + 迁移脚本凭据字面量）
+
+**修复（执行验证发现，静态机械校验未能覆盖）**
+- **`calib_stat.window` 撞 PostgreSQL 保留字**：`window` 是窗口函数关键字，未加引号时 `CREATE TABLE` 直接语法报错——**001 在修复前根本无法在真实库执行**。改名 `window_label`（001 从未在真实库落地，无兼容负担；加引号会让后续每个查询都必须写 `"window"`，属长期口径陷阱），同步 `docs/design/F01-F02-DETAIL-DESIGN.md`
+- **`001_init_schema.down.sql` 回滚顺序缺陷**：`REVOKE ALL ON SCHEMA app, ...` 排在 `DROP SCHEMA app CASCADE` 之后，必然报 `schema "app" does not exist`，回滚整体失败。权限撤销已前移
+
+**验证**
+- 迁移：`up → 断言 → down → up → 断言` 全绿，PostgreSQL 16.14，**22 项行为断言 × 2 轮 + down 干净检查**，退出码 0
+- 七套件 **153 项全过**；契约校验器五类 PASS；数据红线扫描通过（受控文件 96 个，零违例）
+
+---
+
 ## [R3.1 · 保留项 4/6 收口：骨架 step8 接正式门禁 + model_registry 单 schema] · 2026-12-07
 
 **主题**：消除「两套门禁 + 两套 model_registry schema」并存——骨架 step4/step8 统一走 lifecycle 门禁与注册表。

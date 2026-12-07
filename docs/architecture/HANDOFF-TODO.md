@@ -7,7 +7,7 @@
 
 - Python ≥ 3.13，**零第三方依赖**（全部测试只用标准库 `unittest`）
 - Git（`.gitattributes` 已统一 LF，Windows 下无需额外配置）
-- 可选：Docker（保留项 2 用）；无 Docker 时的备选见保留项 2
+- 可选：Docker（跑 `db/migrations/verify/run_verify.sh` 用；CI 已内嵌 PG 16）
 
 ## 测试基线（切换前 120 项；2026-12-07 复跑七套件 153 项全过）
 
@@ -21,31 +21,36 @@
 | contracts | 18 | **必须在 `packages/contracts/tools/` 目录内**：`python -m unittest test_contracts -q`；校验器：`python tools/validate.py`（同目录） |
 | ingest | 29 | 仓库根：`python -m unittest discover -s ingest -q` |
 
+**一键复跑全部**：`python .github/scripts/run_suites.py --expect 153`
+（目录差异已固化在脚本里，不必再手工切目录）
+**迁移执行验证**：`bash db/migrations/verify/run_verify.sh`（需 Docker 或 `DATABASE_URL`）
+
 ## TODO
 
-### 1. [ ] 保留项 2：Docker 执行验证 001/002 迁移（接续点，已开工）
+### 1. [x] 保留项 2：Docker 执行验证 001/002 迁移（已交付，2026-12-07）
 
-原电脑无 Docker，已确认网络可达；**备选方案**（新电脑也无 Docker 时）：`theseus-rs/postgresql-binaries` GitHub release 的 `postgresql-<ver>-x86_64-pc-windows-msvc.zip`，免安装解压即用（`initdb` + `pg_ctl`）。
+**结果**：`up → 断言 → down → up → 断言` 全链路绿灯（PostgreSQL 16.14，22 项行为断言 × 2 轮
++ down 干净检查，退出码 0）。复现：`bash db/migrations/verify/run_verify.sh`。
 
-步骤（建议 `postgres:16`，与 DDL 目标口径一致）：
+**执行验证揪出两处静态校验漏掉的真实缺陷**（均已修）：
 
-1. `docker run -d --name adheform-pg -e POSTGRES_PASSWORD=devonly -p 54329:5432 postgres:16`
-2. **001**：`psql -f db/migrations/001_init_schema.sql` → `001_init_schema.down.sql` → 再 up。验证：表/触发器/RLS 建立、干净回滚、幂等重建
-3. **002**：`002_model_stage_guard.sql` + down，同样三段
-4. **行为验证**（触发器真实生效才算过，静态校验不能替代）：
-   - `model_registry` INSERT 非法 `model_stage` 被拒
-   - INSERT 不从 `registered` 起步被拒（002 触发器，门禁失败=不入册语义）
-   - `experiment_transition_guard` 迁移白名单行为（001）
-   - RLS 策略生效
-5. 结果写回 `db/migrations/README.md` 的「Docker 执行验证」状态段
-6. 按惯例 docs 提交 + 推送；勾选本项
+1. `calib_stat.window` 撞 PostgreSQL 保留字 —— `CREATE TABLE` 直接语法报错，
+   **001 此前根本无法在真实库执行**；改名 `window_label`（无兼容负担，见 DDL 注释）
+2. `001_init_schema.down.sql` 中 `REVOKE ON SCHEMA app` 排在 `DROP SCHEMA app` 之后 ——
+   回滚必然报 `schema "app" does not exist`；权限撤销已前移
 
-### 2. [ ] 保留项 3：CI 接入（GitHub Actions）
+**产出**：`db/migrations/verify/`（`run_verify.sh` + A/B 与 C/D 两份断言 SQL + README），
+CI `migrations` job 持续守护。断言覆盖：24 表 / 10 枚举 / 20 表 FORCE RLS / 4 触发器 /
+九态与 T1–T5 白名单 / 追加写 / 分区路由 / 三组角色权限 / 跨租户隔离。
 
-- Workflow 覆盖六套件 + 契约校验器 `tools/validate.py`
-- **运行目录差异照抄上表**（canary、contracts 必须在各自目录内跑）
-- Python 3.13、零依赖，workflow 极简
-- 完成后 `R2-ACCEPTANCE-SUMMARY.md` §6 保留项 3 标记闭环
+### 2. [x] 保留项 3：CI 接入（已交付，2026-12-07）
+
+- `.github/workflows/ci.yml` 三 job：`suites`（七套件 + 契约校验器）、`migrations`（PG 16 执行验证）、
+  `redline`（数据红线扫描）
+- **目录差异已固化进脚本**：`.github/scripts/run_suites.py` 统一处理 canary / contracts
+  必须在自己目录内跑的问题，并带 `--expect 153` 防止测试被静默删减
+- `.github/scripts/check_redline.py`：受控文件扫描数据 / 权重 / 密钥扩展名 + 迁移脚本凭据字面量
+- 零依赖：Python 3.13 + 标准库，无 pip 安装步骤
 
 ### 3. [x] 保留项 4：骨架 step8 改造，接入 lifecycle 正式门禁（已交付，2026-12-07）
 
@@ -69,10 +74,13 @@
 - 迭代规则：立场稳定（§1 排序 / ADR-01/02/03/12 变更需评审）、先证据后实现、文档与代码同批提交、每轮只解一个主矛盾、数据红线不可协商
 - **R3 全程不做**：真实数据接入、多租户 UI、LIMS 对接、知识图谱、生成模型、GNN、私有 LLM
 
-### 7. [ ] 下一轮接续点（R3.2 建议：CI + Docker 验证）
+### 7. [ ] 下一轮接续点（R3.3 建议）
 
-- CI 接入（保留项 3 / B13）：workflow 覆盖七套件 + 契约校验器，运行目录差异照抄上表（canary、contracts 必须在各自目录内跑）
-- 顺带把 Docker 执行验证（保留项 2）纳入 CI 的 PG service 容器一次性收口：001/002 up→down→up + 触发器/RLS 行为验证
+- **B10** 数据分级 × 角色权限矩阵细表 + RLS 策略测试：本次 C/D 组断言已把 RLS 与三组角色的
+  行为基线固定，可直接作为 B10 的回归底座（`db/migrations/verify/` 扩断言即可）
+- **B08** 前端信息架构与页面原型（P1，工程师用不上的短板）
+- **B11** 气隙离线包与三层回滚演练脚本；**B13** 剩余部分（import-linter、OpenAPI diff）
+- **B12** 白皮书改写（卡客户基线确认）；**B14** 多材料体系配置化扩展验证（卡一期闭环）
 - 其后为 B08 前端原型、B10 权限矩阵细表、B11 气隙离线包
 
 ## 提交与协作惯例（不可协商）

@@ -10,7 +10,7 @@
 
 | # | 交付物 | 验收结论 | 保留项 |
 |---|---|---|---|
-| B01 | `db/migrations/001_init_schema.sql` + `.down.sql` + `README.md` | **有保留通过** | Docker/PG 实机执行验证待补（静态校验已过） |
+| B01 | `db/migrations/001_init_schema.sql` + `.down.sql` + `README.md` | **通过** | 实机执行验证已补跑通过（2026-12-07，PG 16.14）；期间修复两处静态校验漏掉的缺陷 |
 | B02 | `tests/replay/` 全套框架 + 12 种子基线报告 | **通过** | greedy 基线未过门禁（如实记录，属策略层待改进项，非框架缺陷） |
 
 两项均满足迭代 DoD 第 4 步（有验证证据）与第 5 步（`ARCHITECTURE.md` 口径、`ITERATION_BACKLOG.md` 状态、`CHANGELOG.md` R2.1 节三处同步）。
@@ -39,12 +39,22 @@
 | 事务与回滚 | §18.4 扩展-收缩 | ✅ 迁移单事务、失败整体回滚；配套 `.down.sql` 可逆 |
 | 数据红线 | 迭代原则 5 | ✅ 迁移与 seed 无真实配方 / 实测数据 / 密钥 |
 | 静态机械校验 | 事务平衡、创建顺序拓扑、RLS 全覆盖、枚举口径比对四项 | ✅ 2026-11-24 通过（校验器曾漏检 DO 块内动态 RLS/policy，已修正校验器后复核） |
+| **实机执行验证** | `up → 断言 → down → up → 断言`（PG 16.14） | ✅ **2026-12-07 通过**：22 项行为断言 × 2 轮 + down 干净检查，退出码 0；见 `db/migrations/verify/` |
 
 ### 2.3 结论与保留项
 
-**有保留通过。** 结构、口径、约束、安全四方面均达到设计要求；唯一保留项为 **Docker/PG 实机执行验证未跑**（本机无 Docker/PG 环境），验证命令已固化在 `db/migrations/README.md`，条件具备时补跑 `up → down → up` 并回填本节。
+**通过（保留项已闭环）。** 结构、口径、约束、安全四方面均达到设计要求；原唯一保留项
+「Docker/PG 实机执行验证未跑」已于 2026-12-07 补跑并通过，且 CI `migrations` job 持续守护。
 
-**遗留待办**：① Docker 执行验证；② RLS 策略测试（对应 B10）。
+**执行验证的价值（静态校验未能覆盖的两处真实缺陷）**：
+
+1. `calib_stat.window` 列名撞 PostgreSQL 保留字（窗口函数），`CREATE TABLE` 直接语法报错 ——
+   **001 在修复前根本无法在真实库执行**，静态机械校验对此无感。已改名 `window_label`。
+2. `001_init_schema.down.sql` 中 `REVOKE ALL ON SCHEMA app, ...` 排在 `DROP SCHEMA app CASCADE`
+   之后，回滚必然报 `schema "app" does not exist`。权限撤销已前移。
+
+**遗留待办**：① RLS 策略**细表**测试（对应 B10；本次 C/D 组已把 RLS 与三组角色的行为基线
+固定在 `db/migrations/verify/`，B10 可直接以此为回归底座扩断言）。
 
 ---
 

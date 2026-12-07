@@ -12,23 +12,38 @@
 
 ## 验证（DoD：可无错执行并回滚）
 
-任选其一：
+**状态（2026-12-07）**：**执行验证已通过**——`up → 断言 → down → up → 断言` 全链路绿灯，
+PostgreSQL 16.14（`pgvector/pgvector:pg16`），22 项行为断言 × 2 轮 + down 干净检查。
+复现命令：
 
 ```bash
-# 方式一：Docker 一次性验证（推荐，CI 可直接内嵌）
-docker run --rm -v "$PWD/db/migrations:/m" postgres:16-alpine \
-  sh -c 'until pg_isready -U postgres >/dev/null 2>&1; do sleep 0.3; done;
-         psql -U postgres -v ON_ERROR_STOP=1 -f /m/001_init_schema.sql &&
-         psql -U postgres -v ON_ERROR_STOP=1 -f /m/001_init_schema.down.sql &&
-         psql -U postgres -v ON_ERROR_STOP=1 -f /m/001_init_schema.sql &&
-         echo "MIGRATION OK (up -> down -> up)"'
+# 推荐：一条命令跑完 up / 断言 / down / up / 断言（Docker 一次性容器）
+bash db/migrations/verify/run_verify.sh
 
-# 方式二：已有 PG 实例
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f 001_init_schema.sql
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f 001_init_schema.down.sql
+# 指定镜像（本机 Docker Desktop 无 HTTPS 代理时用本地已有镜像）
+PG_IMAGE=pgvector/pgvector:pg16 bash db/migrations/verify/run_verify.sh
+
+# 已有 PG 实例
+DATABASE_URL=postgres://... bash db/migrations/verify/run_verify.sh
 ```
 
-**状态**：2026-11-24 通过静态机械校验（事务平衡、创建顺序拓扑检查、RLS 全覆盖、枚举口径比对）；Docker 执行验证待有 Docker/PG 环境时补跑，见 ITERATION_BACKLOG B01 备注。
+断言清单见 [`verify/`](verify/)：A 结构口径（表数 / 枚举 / RLS 覆盖 / 触发器 / 角色 / 分区）、
+B 状态机与追加写（九态白名单、T0 起步、追加写、分区路由）、C RLS 隔离、D 角色权限。
+CI 中由 `.github/workflows/ci.yml` 的 `migrations` job 以 `postgres:16-alpine` 持续守护。
+
+**执行验证发现并修复的两处真实缺陷**（静态机械校验未能覆盖）：
+
+1. **`calib_stat.window` 列名撞 PostgreSQL 保留字** —— `window` 是窗口函数关键字，
+   未加引号时 `CREATE TABLE` 直接语法报错，**001 此前根本无法在真实库执行**。
+   已改名 `window_label`（001 从未在真实库落地，无兼容负担；加引号会让后续每个查询
+   都必须写 `"window"`，属长期口径陷阱，故选择改名）。同步更新 `F01-F02-DETAIL-DESIGN.md`。
+2. **`001_init_schema.down.sql` 回滚顺序缺陷** —— `REVOKE ALL ON SCHEMA app, ...`
+   排在 `DROP SCHEMA app CASCADE` 之后，必然报 `schema "app" does not exist`，
+   回滚脚本整体失败。已把权限撤销前移到 DROP SCHEMA 之前。
+
+> 历史记录：2026-11-24 曾通过静态机械校验（事务平衡、创建顺序拓扑检查、RLS 全覆盖、
+> 枚举口径比对）。本次执行验证证明**静态校验不足以替代实机执行**——上述两处缺陷
+> 均只在真实 PG 上暴露。
 
 **002（2026-11-25）**：`model_registry` 迁移白名单触发器（B09 §2.3，与 `experiment_transition_guard` 同构）。白名单与 `lifecycle/store.py ALLOWED_TRANSITIONS` 由 `lifecycle/test_lifecycle.py` 镜像断言机械绑定（DoD 2）；INSERT 必须从 `registered` 起步（门禁失败=不入册）；回滚=路由回切非状态迁移，白名单不含任何回退迁移；双 production 并行数守卫在服务层（行级触发器不约束跨行数量）。
 

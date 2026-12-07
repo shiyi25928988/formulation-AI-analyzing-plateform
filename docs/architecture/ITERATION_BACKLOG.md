@@ -58,7 +58,7 @@
 | B10 | 数据分级 × 角色权限矩阵细表 + RLS 策略测试 | P2 | 落地 §8.2、§18.3；覆盖离线训练链路 | B01 | 待办 |
 | B11 | 气隙离线包、升级与三层回滚演练脚本 | P2 | 私有化交付的关键能力，避免远程救场 | B09 | 待办 |
 | B12 | 白皮书章节改写（能力全景 / 方法论与交付保障 / 案例） | P2 | 对外输出；重点取用 §16.2、§17.2 | 客户基线确认 | 待办 |
-| B13 | `.gitattributes` 与 CI 静态守护（import-linter、OpenAPI diff、数据扫描） | P2 | 把 §18.5 fitness function 自动化 | 仓库已具备基础 | 本轮已落地 `.gitattributes` |
+| B13 | `.gitattributes` 与 CI 静态守护（import-linter、OpenAPI diff、数据扫描） | P2 | 把 §18.5 fitness function 自动化 | 仓库已具备基础 | **CI 已接入**（2026-12-07）：七套件 + 契约校验 + PG 迁移执行验证 + 数据红线扫描；剩 import-linter、OpenAPI diff |
 | B14 | 多材料体系配置化扩展验证 | P3 | 检验三期「靠配置而非新增服务」是否成立 | 一期闭环跑通 | 待办 |
 
 > B02 与 B13 的排序理由：**验证能力优先于功能能力**。没有回放框架就无法判断后续优化是否真的有效；没有静态守护，架构会在连续迭代中静默腐化。
@@ -86,6 +86,7 @@
 | R2.8 | 2026-11-25 | R2.7 保留项 1 复检闭环：greedy 基线过回放门禁 | **三项根因修复**：①合成世界未实现设计意图——`generate_history` 文档声明「一半偏向高温高固化剂」但代码纯均匀采样（补实现：趋势区偏好 + 工艺禁忌区 temp>165×fill>60 整片零覆盖），且窄脊外噪声通道可达标（填料×温度系数 0.11→0.05 关闭通道，窄脊移至禁忌区深角 temp 175-190 × fill 95-120、加成 +18）；②回放框架 bug——每轮重训只累积新揭示点、把 T0 冻结历史丢弃（`run_replay` 增 `init_X/init_y`，重训=历史+新揭示，§17.2 步骤 2 口径）；③采集函数点估计量纲（~30）淹没不确定性项（~几）且 bagged std 对「覆盖区包围的空洞」失灵（窄脊 std 3.26 < 池均值 3.51，实测教训）——改为利用项归一化 + 外推感知 novelty（到最近已标注点距离，β=0.8），设计依据记入 `strategies.py` docstring；**24 种子权威报告三门禁全过**：对 random 降 68.4%（CI [19.9%, 75.7%]）、对 historical 降 87.5%（CI [69.0%, 88.0%]）、**对 greedy 降 64.7%（CI [28.7%, 79.1%]）**，active_ucb 中位 3 轮 / 24 种子全达标；快照 `synthetic-baseline-2026-11-25.md/.json`；验收汇总 §4/§6 同步 R2.8 复检注记；六套件回归 120 项全过 | `71f21c3`、`af1953b` |
 | R3 | 2026-12-07 | B05 数据导入 + QC 阻断级规则引擎（R3 单一主矛盾） | `ingest/`（rules / qc / units / importer + 29 项测试）：声明式规则字段对齐 §7.1（谓词白名单无 eval、版本内容寻址、项目/材料体系 scope）；三路处置（放行 / warn 放行 / 阻断进 `qc_reject` 失败样本库）+ `qc_review_queue` 人工复核；QC 报告含行号/规则 ID/规则版本；单位归一保留 raw_value/raw_unit；`FormulaImported` payload 对齐 B04 契约；骨架步骤 1 接正式引擎、快照冻结 `qc_rule_set_version`；阻断文案兼容（骨架 21 项不退化）；七套件 149 项全过 | `072f20c`、`5a66b8c` |
 | R3.1 | 2026-12-07 | R2 保留项 4/6 收口：骨架 step8 接正式门禁 + `model_registry` 单 schema | `skeleton/pipeline.py` step4/step8 改接 `lifecycle.gates.run_register_gate`（G0–G5，口径 production-rel）+ `ModelLifecycleStore.register`（T0），删除骨架自带简化门禁与简化注册行（版本号空间 `SK-xxx` 与生命周期 `MV-xxx` 不冲突），不再发 `ModelPromoted`（晋级属 T3）；`gates.run_register_gate` 增 `train_rows`——修复 G1 在增量重训下的假失败（训练集已变，沿用 `_split` 复现实测 8.19% ≥ 1%）；`lifecycle/store.py` 抽出 `artifact_fingerprint` 单一来源；七套件 153 项全过（skeleton 25，+4） | `f6b95e6`、`8614061` |
+| R3.2 | 2026-12-07 | R2 保留项 2/3 收口：迁移实机执行验证 + CI 接入 | `db/migrations/verify/`（`run_verify.sh` + A/B、C/D 两份断言 SQL + README）：`up → 断言 → down → up → 断言` 全绿（PG 16.14，22 项行为断言 × 2 轮 + down 干净检查，退出码 0）；**执行验证揪出两处静态校验漏掉的真实缺陷**——① `calib_stat.window` 撞 PostgreSQL 保留字，`CREATE TABLE` 直接语法报错（001 此前根本无法在真实库执行），改名 `window_label` 并同步 F01/F02 详设；② `001.down.sql` 的 `REVOKE ON SCHEMA app` 排在 `DROP SCHEMA app` 之后导致回滚必失败，权限撤销前移。CI：`.github/workflows/ci.yml` 三 job（`suites` 七套件 + 契约校验 / `migrations` PG 16 执行验证 / `redline` 数据红线扫描）；`.github/scripts/run_suites.py` 固化 canary 与 contracts 的目录差异并带 `--expect 153` 防测试被静默删减；`.github/scripts/check_redline.py` 扫描数据/权重/密钥扩展名与迁移脚本凭据字面量；七套件 153 项全过 | 待回填 |
 
 **R1 具体完成**：4+1 视图矩阵与进程/开发/场景视图；超时预算与三条关键时序；10 项 FMEA 与 AI 静默失败防护；四级降级、事件目录与强弱一致边界；离线回放验证方法、故障注入与 go/no-go 检查单；代码依赖方向、walking skeleton、RLS 落地、扩展-收缩迁移、fitness function、RACI。**未改变** v2.0 的任何架构立场与 MVP 范围。
 
@@ -93,15 +94,17 @@
 
 ---
 
-## 6. 下一轮（R3.2）建议
+## 6. 下一轮（R3.3）建议
 
-> R3 首轮 B05、R3.1 保留项 4/6 均已交付（见 §5 迭代记录）；R2 验收汇总见 `docs/architecture/R2-ACCEPTANCE-SUMMARY.md` §7。
+> R3 首轮 B05、R3.1 保留项 4/6、R3.2 保留项 2/3 均已交付（见 §5 迭代记录）；R2 验收汇总见 `docs/architecture/R2-ACCEPTANCE-SUMMARY.md` §7。
 
-**已完成**：B05（数据导入 + QC 阻断级规则引擎）；保留项 4（骨架 step8 接正式门禁）与保留项 6（`model_registry` 单 schema）——两套门禁与两套 schema 并存的歧义已消除。
+**已完成**：B05（数据导入 + QC 阻断级规则引擎）；保留项 4（骨架 step8 接正式门禁）与保留项 6（`model_registry` 单 schema）；保留项 2（001/002 迁移实机执行验证）与保留项 3（CI 接入）——**R2 六项保留项中 1/2/3/4/6 已闭环，仅剩 5（替身口径替换，长期项）**。
 
-**下一主矛盾**：**验证能力自动化**——七套件 153 项 + 契约校验器目前仍靠本地手动跑（保留项 3 / B13）。建议 R3.2 以 CI 接入为单一主矛盾：GitHub Actions 覆盖七套件 + 校验器（canary / contracts 必须在各自目录内跑），顺带把 Docker 执行验证（保留项 2）纳入 PG service 容器一次性收口。
+**下一主矛盾**：**工程师用不上**——平台验证能力与数据链路已齐，短板转为可用性。建议 R3.3 以 **B08**（前端信息架构与页面原型：配方工作台 / Pareto 图 / 实验台，P1）为单一主矛盾。
 
-**其后**：B08 前端信息架构与原型（P1）、B10 权限矩阵细表 + RLS 策略测试（P2）、B11 气隙离线包与回滚演练（P2）。
+**其后**：B10 权限矩阵细表 + RLS 策略细表测试（P2；本次 `db/migrations/verify/` 的 C/D 组断言已把 RLS 与三组角色行为基线固定，可直接作回归底座）、B11 气隙离线包与三层回滚演练（P2）、B13 剩余的 import-linter 与 OpenAPI diff。
+
+**R3 全程不做**：真实数据接入测试环境、多租户管理 UI、LIMS 对接、知识图谱、生成模型、GNN、私有 LLM。
 
 **R3 全程不做**：真实数据接入测试环境、多租户管理 UI、LIMS 对接、知识图谱、生成模型、GNN、私有 LLM。
 

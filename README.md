@@ -8,20 +8,20 @@
 
 ## 当前状态
 
-> **R2 已收官**：核心表 DDL、离线回放框架、walking skeleton（三条 P0）、服务契约包（B04）、语义断言 + 金丝雀配方集（B06）、版本化特征工厂（B07）、训练 → 门禁 → 注册 → 灰度流水线与模型卡（B09）均已落地；验收见 [`docs/architecture/R2-ACCEPTANCE-SUMMARY.md`](docs/architecture/R2-ACCEPTANCE-SUMMARY.md)（通过，保留项如实记录）。R3 已落地 B05 数据导入 + QC 阻断级规则引擎，并收口 R2 保留项 4/6（骨架正式门禁 + `model_registry` 单 schema）。
+> **R2 已收官**：核心表 DDL、离线回放框架、walking skeleton（三条 P0）、服务契约包（B04）、语义断言 + 金丝雀配方集（B06）、版本化特征工厂（B07）、训练 → 门禁 → 注册 → 灰度流水线与模型卡（B09）均已落地；验收见 [`docs/architecture/R2-ACCEPTANCE-SUMMARY.md`](docs/architecture/R2-ACCEPTANCE-SUMMARY.md)（通过，保留项如实记录）。R3 已落地 B05 数据导入 + QC 阻断级规则引擎，收口 R2 保留项 4/6（骨架正式门禁 + `model_registry` 单 schema），并收口保留项 2/3（迁移实机执行验证 + CI 接入）。
 
 | 项目 | 状态 |
 |---|---|
 | 架构设计（v2.1） | 已完成，见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)；§15–§18 补齐运行期视图、故障韧性、有效性验证与演进治理 |
 | 迭代机制 | 已建立，见 [`docs/architecture/ITERATION_BACKLOG.md`](docs/architecture/ITERATION_BACKLOG.md) |
-| 领域模型 / DDL | **已落地**：`db/migrations/001_init_schema.sql`（24 表 / 10 枚举 / RLS / 状态机触发器，静态校验通过；Docker 执行验证待办） |
+| 领域模型 / DDL | **已落地**：`db/migrations/001_init_schema.sql`（24 表 / 10 枚举 / RLS / 状态机触发器；实机执行验证已通过，`bash db/migrations/verify/run_verify.sh`） |
 | 离线回放框架 | **已落地**：`tests/replay/`（零依赖纯标准库；幸存者偏差诊断 + 三基线 + bootstrap CI；12 种子合成回放基线报告已产出） |
 | 服务与 API 契约 | 九服务 OpenAPI 3.1 + 事件信封/payload JSON Schema + 零依赖校验器与 18 项契约测试（`packages/contracts/`，B04） |
 | Walking skeleton | **已打通**：`skeleton/`（§18.2 十步端到端 + 25 项断言全过；两轮闭环演示推荐变化与审计反查命中；R3.1 起 step4/step8 走 lifecycle 正式门禁 G0–G5 与统一 `model_registry` schema；见 [`skeleton/README.md`](skeleton/README.md)） |
 | 静默失败防线 | **已落地**：`canary/`（语义断言五类 + 金丝雀集 v1.0 十二条合成配方；八类故障注入拦截率 100%；见 [`canary/README.md`](canary/README.md)） |
 | 特征单一来源 | **已落地**：`features/`（版本化特征工厂，训练与服务共用 transform，指纹入审计，变更走审批；见 [`features/README.md`](features/README.md)） |
 | 数据导入 / QC | **R3 首轮落地**：`ingest/`（声明式规则集 + 三路处置 + 失败样本库，规则版本随快照冻结；29 项测试全过；骨架步骤 1 已接正式引擎；见 [`ingest/README.md`](ingest/README.md)） |
-| CI / 部署清单 | 换行规范已落地，静态守护待建（B13） |
+| CI / 部署清单 | **已接入**：[`.github/workflows/ci.yml`](.github/workflows/ci.yml) 三 job（七套件 + 契约校验 / PG 16 迁移执行验证 / 数据红线扫描）；B13 剩余 import-linter 与 OpenAPI diff 待建 |
 
 ---
 
@@ -114,12 +114,16 @@ L4 基础设施       计算/GPU · 对象存储 · 模型仓库 · LIMS/ELN · 
 
 ## 下一步
 
-R2 验收已完成（[`docs/architecture/R2-ACCEPTANCE-SUMMARY.md`](docs/architecture/R2-ACCEPTANCE-SUMMARY.md)），待办与状态见 [`docs/architecture/ITERATION_BACKLOG.md`](docs/architecture/ITERATION_BACKLOG.md)。R3 已交付两轮：
+R2 验收已完成（[`docs/architecture/R2-ACCEPTANCE-SUMMARY.md`](docs/architecture/R2-ACCEPTANCE-SUMMARY.md)），待办与状态见 [`docs/architecture/ITERATION_BACKLOG.md`](docs/architecture/ITERATION_BACKLOG.md)。R3 已交付三轮：
 
 1. **R3 首轮 B05**：可配置 QC 阻断级规则引擎（§3.3 / §7.1，规则版本随快照冻结）+ 导入三路处置（放行 / 告警 / 阻断进失败样本库）+ 骨架步骤 1 收口
 2. **R3.1 保留项 4/6**：骨架 step4/step8 改接 lifecycle 正式门禁（G0–G5，production-rel），`model_registry` 双 schema 合并为单一生命周期 schema
+3. **R3.2 保留项 2/3**：CI 接入（三 job：七套件 + 契约校验 / PG 16 迁移执行验证 / 数据红线扫描）+ 001/002 迁移实机执行验证通过（22 项行为断言 × 2 轮）——期间揪出两处静态校验漏掉的真实缺陷（`calib_stat.window` 撞保留字、down 脚本 REVOKE 顺序）
 
-下一主矛盾：**验证能力自动化**——CI 接入（七套件 153 项 + 契约校验器）与 Docker 执行验证一次性收口；其后 B08 前端原型、B10 权限矩阵细表。R3 延续不做：真实数据接入测试环境、多租户管理 UI、LIMS 对接、知识图谱、生成模型、GNN、私有 LLM。保留项与接续点见 [`docs/architecture/HANDOFF-TODO.md`](docs/architecture/HANDOFF-TODO.md)。
+下一主矛盾：**工程师用不上**——B08 前端信息架构与页面原型（P1）；其后 B10 权限矩阵细表
+（本次 RLS / 角色行为断言可作回归底座）、B11 气隙离线包。R3 延续不做：真实数据接入测试环境、
+多租户管理 UI、LIMS 对接、知识图谱、生成模型、GNN、私有 LLM。保留项与接续点见
+[`docs/architecture/HANDOFF-TODO.md`](docs/architecture/HANDOFF-TODO.md)。
 
 ---
 

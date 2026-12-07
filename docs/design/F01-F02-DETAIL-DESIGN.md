@@ -110,7 +110,8 @@ POST /api/v1/calibration/recalibrate   # 管理员，写审计事件
 
 ## 6. 数据与查询
 
-- **在线查询不走重口径**：覆盖率统计涉及 `prediction_log` × `test_result` × `lineage_edge` 三表关联，线上实时算会击穿 P95 预算（§15）。设计为**定时物化**：Celery 夜间任务计算并写入物化表 `calib_stat(metric_code, coverage_level, window, n, empirical, model_version, snapshot_id, computed_at)`，界面只读物化表；重校准任务完成时增量刷新。
+- **在线查询不走重口径**：覆盖率统计涉及 `prediction_log` × `test_result` × `lineage_edge` 三表关联，线上实时算会击穿 P95 预算（§15）。设计为**定时物化**：Celery 夜间任务计算并写入物化表 `calib_stat(metric_code, coverage_level, window_label, n, empirical, model_version, snapshot_id, computed_at)`，界面只读物化表；重校准任务完成时增量刷新。
+  - 字段名注记：统计窗口列在 DDL 中为 `window_label` 而非 `window`——`window` 是 PostgreSQL 保留字（窗口函数），未加引号无法作为列名；该改名由 2026-12-07 的迁移执行验证发现并修正（见 `db/migrations/README.md`）。
 - **归属服务**：校准统计与 `/calibration/*` 接口归属 **model-lifecycle-svc**（训练评估域，`calib_stat` 由其物化写入）；`prediction-svc` 保持无状态、不写库的服务边界不变。
 - `calib_stat` 为**新增表**，随 R2 的 B01 DDL 一并给出并评审（不改变既有表定义）。
 - 模型版本维度保留历史：物化表按 model_version 分行，支持「版本切换后历史曲线可查」。
