@@ -412,14 +412,17 @@ CREATE TABLE calib_stat (
   tenant_id       uuid NOT NULL REFERENCES tenant(id),
   metric_code     text NOT NULL,
   coverage_level  numeric(4,2) NOT NULL CHECK (coverage_level IN (0.50, 0.70, 0.90)),
-  window          text NOT NULL,               -- 如 '90d' / 'all'
+  window_label    text NOT NULL,               -- 如 '90d' / 'all'（原名 window 为 PG 保留字，见下方说明）
   n               integer NOT NULL CHECK (n >= 0),
   empirical       numeric(6,4),                -- 经验覆盖率（n=0/不足时为 NULL）
   model_version   text NOT NULL,
   snapshot_id     uuid NOT NULL REFERENCES dataset_snapshot(id),
   computed_at     timestamptz NOT NULL DEFAULT now(),
-  UNIQUE (tenant_id, metric_code, coverage_level, window, model_version, snapshot_id)
+  UNIQUE (tenant_id, metric_code, coverage_level, window_label, model_version, snapshot_id)
 );
+-- 命名说明：`window` 是 PostgreSQL 保留字（窗口函数），未加引号无法作为列名；
+--   001 从未在真实库执行过（本次为首次执行验证），故直接改名而非加引号——
+--   加引号会让后续每个查询都必须写 "window"，属长期口径陷阱。
 
 -- ----------------------------------------------------------------------------
 -- 11. 血缘与审计（只追加；审计按月分区）

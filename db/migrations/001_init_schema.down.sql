@@ -6,6 +6,12 @@
 
 BEGIN;
 
+-- 撤销默认授权（须在 DROP SCHEMA app 之前：REVOKE ON SCHEMA app 在 schema
+-- 已撤后必然报 "schema app does not exist"，此为执行验证发现的顺序缺陷）
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE SELECT ON TABLES FROM adhe_ml_training;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLES FROM adhe_app_rw;
+REVOKE ALL ON SCHEMA app, public FROM adhe_app_rw, adhe_app_ro, adhe_ml_training;
+
 -- 先撤触发器与函数依赖，再按依赖逆序 DROP
 DROP TABLE IF EXISTS audit_event CASCADE;          -- 分区表：级联删除全部分区
 DROP TABLE IF EXISTS lineage_edge CASCADE;
@@ -44,10 +50,5 @@ DROP TYPE IF EXISTS metric_direction CASCADE;
 DROP TYPE IF EXISTS qc_flag_level CASCADE;
 DROP TYPE IF EXISTS fidelity_level CASCADE;
 DROP TYPE IF EXISTS experiment_state CASCADE;
-
--- 撤销默认授权
-ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE SELECT ON TABLES FROM adhe_ml_training;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLES FROM adhe_app_rw;
-REVOKE ALL ON SCHEMA app, public FROM adhe_app_rw, adhe_app_ro, adhe_ml_training;
 
 COMMIT;

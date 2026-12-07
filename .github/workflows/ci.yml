@@ -1,0 +1,61 @@
+# ============================================================================
+# CI（B13 / 保留项 2、3）
+#
+# 三个 job：
+#   suites      七套件 + 契约校验器（纯标准库，无 pip 安装）
+#   migrations  001/002 迁移执行验证（up -> 断言 -> down -> up -> 断言）
+#   redline     数据红线扫描（受控文件中不得出现真实数据 / 密钥 / 模型权重）
+#
+# 零第三方依赖：全部测试只用标准库 unittest，故不需要 requirements.txt / pip 缓存。
+# 逻辑落在 .github/scripts/ 与 db/migrations/verify/ 下，本地可原样复跑。
+# ============================================================================
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  suites:
+    name: 七套件 + 契约校验
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: 七套件（--expect 防止测试被静默删减）
+        run: python .github/scripts/run_suites.py --expect 153
+
+      - name: 契约校验器
+        working-directory: packages/contracts/tools
+        run: python validate.py
+
+  migrations:
+    name: 迁移执行验证（PostgreSQL 16）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 拉取 PostgreSQL 16 镜像
+        run: docker pull postgres:16-alpine
+
+      - name: up -> 断言 -> down -> up -> 断言
+        run: bash db/migrations/verify/run_verify.sh
+
+  redline:
+    name: 数据红线扫描
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 受控文件不得含真实数据 / 密钥 / 模型权重
+        run: python .github/scripts/check_redline.py
