@@ -10,7 +10,7 @@
 - Git（`.gitattributes` 已统一 LF，Windows 下无需额外配置）
 - 可选：Docker（跑 `db/migrations/verify/run_verify.sh` 用；CI 已内嵌 PG 16）
 
-## 测试基线（2026-12-07 复跑十套件 295 项全过）
+## 测试基线（2026-12-07 复跑十套件 335 项全过）
 
 | 套件 | 数量 | 运行方式（注意目录差异） |
 |---|---|---|
@@ -21,11 +21,11 @@
 | replay | 10 | 仓库根：`python -m unittest discover -s tests/replay -q`（若 discover 失败则进目录直跑 `test_replay`） |
 | contracts | 18 | **必须在 `packages/contracts/tools/` 目录内**：`python -m unittest test_contracts -q`；校验器：`python tools/validate.py`（同目录） |
 | ingest | 29 | 仓库根：`python -m unittest discover -s ingest -q` |
-| datahub | 57 | 仓库根：`python -m unittest discover -s datahub -q` |
+| datahub | 97 | 仓库根：`python -m unittest discover -s datahub -q`（57 基础 + 40 血缘） |
 | experiment | 41 | 仓库根：`python -m unittest discover -s experiment -q` |
 | prediction | 44 | 仓库根：`python -m unittest discover -s prediction -q` |
 
-**一键复跑全部**：`python .github/scripts/run_suites.py --expect 295`
+**一键复跑全部**：`python .github/scripts/run_suites.py --expect 335`
 （目录差异已固化在脚本里，不必再手工切目录）
 **迁移执行验证**：`bash db/migrations/verify/run_verify.sh`（需 Docker 或 `DATABASE_URL`；001–004 断言组 A–L 共 64 条 × 2 轮）
 
@@ -167,11 +167,37 @@ CI `migrations` job 持续守护。断言覆盖：24 表 / 10 枚举 / 20 表 FO
 （§5.3）；解释器 shap-group；candidate_set_ref 走本地文件（MinIO 待接）；
 批量任务同步执行（应入 batch 队列）。
 
-### 10. [ ] 下一轮接续点（R3.6 建议）
+### 10. [x] R3.6：lineage_edge 血缘写入（已交付，2026-12-07）
+
+**主矛盾**：§7.3 血缘零代码，而验收硬指标「溯源完整率 100%」依赖它。纯代码切片——
+001 已有 `lineage_edge` 表 + 双向索引 + RLS 组，无需新迁移。
+
+**产出**：
+
+- `datahub/lineage.py`：`DERIVATIONS` 推导规则表（5 类事件 → 边，只消费契约
+  payload 真实存在的字段）；`consume(envelope)` 事件消费式写边（先查后插幂等）；
+  `record_snapshot_sources()` 冻结补录 `snapshot →derived_from→ formula_version`
+  （payload 不带来源行清单，只有冻结现场知道——事件推导 + 写服务补录的混合路径）；
+  `trace()` 双向 BFS（正向溯源 src→dst / 反向影响面 dst→src，环安全 + depth 截断）；
+  `audit()` 溯源完整率（三段必需边 featurized_by / trained_on / derived_from）
+- **边方向约定**：边 = 下游消费者 → 上游来源，正向/反向语义由此单一约定导出
+- `datahub/service.py`：import/freeze 就地消费血缘；HTTP 增 `GET
+  /lineage/{type}/{id}/trace` 与 `GET /lineage/audit/{model_version}`（契约外扩展，
+  /healthz 同级）
+- CI：十套件 335 项（--expect 同步 295 → 335；datahub 套件 57 → 97）
+
+**验证**：十套件 335 项全过；无新迁移（verify A–L 断言不变）。
+
+**遗留替身**：血缘去重是应用层「先查后插」（001 无唯一约束；单语句原子化与 DB 级
+唯一索引列入硬化项）；跨服务事件消费入口是 `LineageWriter.consume()`，真实部署应由
+事件订阅方回放 `domain_event` 后调用；`predicted_by`（预测→模型）边待 prediction_log
+落库后补推导规则。
+
+### 11. [ ] 下一轮接续点（R3.7 建议）
 
 - **optimization-svc / active-learning-svc**：依赖 prediction 的推理底座（推荐
-  闭环的另外两环）；`RecommendationIssued` 事件 publisher 归 active-learning-svc
-- **`lineage_edge` 血缘写入**（§7.3）：验收硬指标「溯源完整率 100%」依赖它，目前零代码
+  闭环的另外两环）；`RecommendationIssued` 事件 publisher 归 active-learning-svc；
+  落地后其推荐批次即可经血缘规则自动成边
 - **B08 前端**：data-hub + experiment + prediction 三条链路已可接（推荐闭环还差
   optimization/active-learning）
 - **B10** 权限矩阵细表 + RLS 策略测试；**B11** 气隙离线包与三层回滚演练；

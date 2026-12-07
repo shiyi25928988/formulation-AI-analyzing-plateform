@@ -95,19 +95,21 @@
 
 **R1 收尾校对**：全文通读修正十余处问题——章节引用错误（§6.4→§12）、ADR 增量说明与实际条目对齐、补齐被正文引用却未定义的表（`material_batch`、`recommendation`）、术语数量与实际对齐、错别字与技术表述修正；明细见 `CHANGELOG.md` v2.1「修订（全文校对）」小节。
 
+| R3.6 | 2026-12-07 | lineage_edge 血缘写入：事件推导 + 双向查询 + 溯源完整率 | `datahub/lineage.py`（DERIVATIONS 五类事件 → 边、只消费契约 payload 真实字段；consume 事件消费式写边 + 先查后插幂等；record_snapshot_sources 冻结补录 derived_from——payload 不带来源行清单、只有冻结现场知道；trace 双向 BFS 环安全 + depth 截断；audit 溯源完整率三段必需边核对）；service import/freeze 就地消费 + 两个血缘只读 HTTP 端点；边方向约定「下游消费者 → 上游来源」单一导出两方向语义；无迁移（001 已有表 + 双向索引 + RLS）；40 项测试并入 datahub 套件（97）；CI 十套件 335 项全过；验收硬指标「溯源完整率 100%」从零代码变为可测 | 待回填 |
+
 ---
 
-## 6. 下一轮（R3.6）建议
+## 6. 下一轮（R3.7）建议
 
-> R3 首轮 B05、R3.1 保留项 4/6、R3.2 保留项 2/3、R3.3 data-hub-svc、R3.4 experiment-svc、R3.5 prediction-svc 均已交付（见 §5 迭代记录）；R2 验收汇总见 `docs/architecture/R2-ACCEPTANCE-SUMMARY.md` §7。
+> R3 首轮 B05、R3.1 保留项 4/6、R3.2 保留项 2/3、R3.3 data-hub-svc、R3.4 experiment-svc、R3.5 prediction-svc、R3.6 lineage_edge 血缘均已交付（见 §5 迭代记录）；R2 验收汇总见 `docs/architecture/R2-ACCEPTANCE-SUMMARY.md` §7。
 
-**已完成**：B05（数据导入 + QC 阻断级规则引擎）；保留项 4/6（骨架正式门禁 + `model_registry` 单 schema）；保留项 2/3（迁移实机执行验证 + CI 接入）——**R2 六项保留项中 1/2/3/4/6 已闭环，仅剩 5（替身口径替换，长期项）**；R3.3 交付 `datahub/`、R3.4 交付 `experiment/`、R3.5 交付 `prediction/`（首个无状态推理服务）。
+**已完成**：B05（数据导入 + QC 阻断级规则引擎）；保留项 4/6（骨架正式门禁 + `model_registry` 单 schema）；保留项 2/3（迁移实机执行验证 + CI 接入）——**R2 六项保留项中 1/2/3/4/6 已闭环，仅剩 5（替身口径替换，长期项）**；可运行服务 3/9（`datahub/`、`experiment/`、`prediction/`）+ §7.3 血缘写入与双向查询（验收硬指标「溯源完整率 100%」已可测）。
 
-**下一主矛盾**：**其余六个服务仍只有契约**。推荐闭环还差两环：**optimization-svc**（约束过滤 + 多目标推荐）与 **active-learning-svc**（采集函数 + `RecommendationIssued` 发布，publisher 归属见目录），二者可复用 `prediction` 的 ModelBundle 注入模式与回放框架已验证的采集策略（§17.2，对 greedy 降 64.7% 的证据在手）。
+**下一主矛盾**：**其余六个服务仍只有契约**。推荐闭环还差两环：**optimization-svc**（约束过滤 + 多目标推荐）与 **active-learning-svc**（采集函数 + `RecommendationIssued` 发布，publisher 归属见目录），二者可复用 `prediction` 的 ModelBundle 注入模式与回放框架已验证的采集策略（§17.2，对 greedy 降 64.7% 的证据在手）；落地后其推荐批次即经血缘规则自动成边。
 
 **B08 前端**：data-hub + experiment + prediction 三条链路已可接；建议推荐闭环两服务落地后启动（工作台 / Pareto 图依赖推荐）。
 
-**其后**：`lineage_edge` 血缘写入（§7.3，验收硬指标「溯源完整率 100%」依赖它，目前零代码）、B10 权限矩阵细表 + RLS 策略细表测试（P2；`db/migrations/verify/` 的 C/D/G/H/K/L 组断言可直接作回归底座）、B11 气隙离线包与三层回滚演练（P2）、B13 剩余的 import-linter 与 OpenAPI diff。
+**其后**：B10 权限矩阵细表 + RLS 策略细表测试（P2；`db/migrations/verify/` 的 C/D/G/H/K/L 组断言可直接作回归底座）、B11 气隙离线包与三层回滚演练（P2）、B13 剩余的 import-linter 与 OpenAPI diff、血缘硬化项（单语句原子写入 + DB 级唯一索引、`predicted_by` 边待 prediction_log 落库）。
 
 **R3 全程不做**：真实数据接入测试环境、多租户管理 UI、LIMS 对接、知识图谱、生成模型、GNN、私有 LLM。
 

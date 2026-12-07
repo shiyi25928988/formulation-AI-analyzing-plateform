@@ -24,8 +24,10 @@ store 替身。接真库的过程暴露了五类此前不可见的问题：
 | `events.py` | §16.4 信封构造 + **运行时 payload 契约校验**。复用 `packages/contracts/tools/validate.py` 的 schema 子集实现，违约即抛 `ContractViolation`，不进库 |
 | `pg_store.py` | PostgreSQL 存储适配层。`SET ROLE` + `SET app.tenant_id` 设 RLS 上下文；`emit` 用 `pg_advisory_xact_lock` 串行化哈希链；psycopg 为**可选**依赖 |
 | `rule_repo.py` | `quality_rule` 落表：规则集 ↔ 表行；保存时不物理删除，消失的规则置 `enabled=false`（历史快照仍可复现）；`freeze_scope()` 生成快照冻结元数据 |
-| `service.py` | 标准库 `http.server` 的三个操作，对齐 `openapi/data-hub-svc.json` |
+| `service.py` | 标准库 `http.server` 的三个操作，对齐 `openapi/data-hub-svc.json`；R3.6 增加两个血缘只读端点（`GET /lineage/{type}/{id}/trace`、`GET /lineage/audit/{model_version}`，与 `/healthz` 同级的契约外扩展） |
+| `lineage.py` | §7.3 血缘：事件消费式写边 + 双向 BFS 遍历 + 溯源完整率审计（R3.6） |
 | `test_datahub.py` | 57 项：映射 / 信封 / 落表 / 假连接驱动的 pg_store / HTTP 契约层 / **骨架事件契约守护** |
+| `test_lineage.py` | 40 项：推导规则 / 幂等去重 / 双向遍历（含环安全） / 审计 / 服务接线 / 血缘 HTTP 端点 |
 
 ## 依赖方向
 
@@ -51,6 +53,27 @@ datahub ──→ ingest（规则与 QC 单一来源）
 `qc_reject`（追加写，修正后重导入以新批次追加，原始阻断行不删改）；实验级拒收发
 `DataRejected`。两者维度不同，不可互换。
 
+**血缘由事件推导，不由业务方手工记（R3.6）。** §7.3 口径：`lineage_edge` 写权限归
+data-hub-svc，边在事件消费时自动追加。边方向 = **下游消费者 → 上游来源**
+（`src consumed dst`），于是正向溯源沿 `src→dst`、反向影响面沿 `dst→src`。
+推导规则（`lineage.DERIVATIONS`）只消费契约 payload 里真实存在的字段：
+
+| 事件（publisher） | 推导出的边 |
+|---|---|
+| `ModelTrained`（model-lifecycle-svc） | model → snapshot `trained_on`；model → feature_set `featurized_by` |
+| `FormulaVersionCreated`（data-hub-svc） | formula_version → formula `version_of` |
+| `ExperimentCompleted`（experiment-svc） | experiment → formula_version `executed_on` |
+| `DataAccepted`（data-hub-svc） | snapshot → experiment `accepted_from` |
+| `RecommendationIssued`（active-learning-svc） | recommendation_batch → model `recommended_by` |
+
+`DatasetSnapshotFrozen` 的 payload 只带快照 id 不带来源行清单，来源关系只有冻结现场
+知道——由 `record_snapshot_sources()` 在冻结时补录 `snapshot → formula_version
+derived_from`，是「事件推导 + 写服务补录」的混合路径。
+
+**溯源完整率**（验收硬指标）：`LineageWriter.audit(model_version)` 核对 §8.4 证据链
+的模型段三边（`featurized_by` / `trained_on` / `derived_from`），缺一段即 incomplete，
+`complete` 计数即完整率分子。
+
 ## 运行
 
 ```bash
@@ -73,3 +96,8 @@ curl -s -X POST localhost:8080/formulas/import \
 - 契约要求 202 + 任务视图，本切片同步执行后返回 `status=succeeded`；真实实现应入 `batch` 队列
 - 幂等键表是进程内内存，真实实现应落库并跨实例共享
 - `formula_component.material_id` 按 `material_code` 解析主数据，主数据缺失即报错（不静默跳过）
+- 血缘去重是「先查后插」应用层幂等（001 无唯一约束）；单语句 `INSERT … WHERE NOT EXISTS`
+  原子化与 DB 级唯一索引列入后续硬化项
+- 事件消费在本服务进程内就地完成（import/freeze 发出即消费）；跨服务事件
+  （`ModelTrained` / `ExperimentCompleted` / `RecommendationIssued`）的消费入口是
+  `LineageWriter.consume(envelope)`，真实部署应由事件订阅方回放 `domain_event` 后调用

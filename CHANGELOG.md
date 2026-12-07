@@ -5,6 +5,25 @@
 
 ---
 
+## [R3.6 · lineage_edge 血缘写入：事件推导 + 双向查询 + 溯源完整率] · 2026-12-07
+
+**主矛盾**：§7.3 血缘零代码，而验收硬指标「溯源完整率 100%」依赖它。纯代码切片——001 已有 `lineage_edge` 表 + 双向索引 + RLS 组，无需新迁移。
+
+### 新增
+
+- `datahub/lineage.py`：`DERIVATIONS` 推导规则表（`ModelTrained` / `FormulaVersionCreated` / `ExperimentCompleted` / `DataAccepted` / `RecommendationIssued` 五类事件 → 边，只消费契约 payload 真实存在的字段）；`consume()` 事件消费式写边；`record_snapshot_sources()` 冻结补录 `snapshot → derived_from → formula_version`；`trace()` 双向 BFS（环安全 + depth 截断）；`audit()` 溯源完整率（三段必需边核对）
+- `datahub/service.py`：import / freeze 就地消费血缘；HTTP 增 `GET /lineage/{type}/{id}/trace` 与 `GET /lineage/audit/{model_version}` 两个只读端点（契约外扩展，`/healthz` 同级）
+- `datahub/test_lineage.py` 40 项；CI 十套件 335 项（`--expect` 同步 295 → 335）
+
+### 关键立场
+
+- **边方向**：边 = 下游消费者 → 上游来源；正向溯源沿 `src→dst`，反向影响面沿 `dst→src`，两方向语义由单一约定导出（§7.3 的两类查询）
+- **血缘由事件推导，不由业务方手工记**：漏记即溯源完整率失守；`DatasetSnapshotFrozen` payload 不带来源行清单，来源关系由冻结现场补录——「事件推导 + 写服务补录」混合路径
+- **去重**：001 无唯一约束，「先查后插」应用层幂等兜至少一次投递的重放；单语句原子化与 DB 级唯一索引列入硬化项
+- `predicted_by`（预测 → 模型）边待 prediction_log 落库后补推导规则
+
+---
+
 ## [R3.5 · prediction-svc 可运行化：首个无状态推理服务] · 2026-12-07
 
 **主矛盾**：沿「契约 → 可运行」切片落地第三个服务，验证**无状态推理服务**的契约形态——无迁移、无事件、无 RLS，红线全部压在响应结构上。
