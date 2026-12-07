@@ -1,7 +1,7 @@
 # 交接 TODO（2026-11-25 · 切换工作电脑）
 
 > 本文件为跨机器交接快照。新环境 clone 本仓库后，以本文档 + `ITERATION_BACKLOG.md` §5（迭代记录）+ `R2-ACCEPTANCE-SUMMARY.md` §6（保留项）为权威进度源，无需其他会话上下文。
-> **当前 HEAD**：`b44a947`（R3.10 交付：代码 `eec2dd4` + 文档同步）。每完成一项，请更新本文档勾选状态并按惯例提交。
+> **当前 HEAD**：`4480a7f`（R3.12 交付：代码 `7386371` + 文档同步 `14954a8` + 回填 `4480a7f`）。每完成一项，请更新本文档勾选状态并按惯例提交。
 
 ## 环境基线（新电脑需重建）
 
@@ -10,11 +10,11 @@
 - Git（`.gitattributes` 已统一 LF，Windows 下无需额外配置）
 - 可选：Docker（跑 `db/migrations/verify/run_verify.sh` 用；CI 已内嵌 PG 16）
 
-## 测试基线（2026-12-07 复跑十二套件 424 项全过）
+## 测试基线（2026-12-07 复跑十三套件 441 项全过）
 
 | 套件 | 数量 | 运行方式（注意目录差异） |
 |---|---|---|
-| lifecycle | 42 | 仓库根：`python -m unittest discover -s lifecycle -q` |
+| lifecycle | 44 | 仓库根：`python -m unittest discover -s lifecycle -q` |
 | skeleton | 25 | 仓库根：`python -m unittest discover -s skeleton -q` |
 | canary | 16 | **必须在 `canary/` 目录内**：`python -m unittest test_canary -q` |
 | features | 13 | 仓库根：`python -m unittest discover -s features -q` |
@@ -26,10 +26,12 @@
 | prediction | 44 | 仓库根：`python -m unittest discover -s prediction -q` |
 | optimization | 36 | 仓库根：`python -m unittest discover -s optimization -q` |
 | active_learning | 53 | 仓库根：`python -m unittest discover -s active_learning -q`（27 服务层 + 10 HTTP/事件总线 + 16 surrogate/pool 接真） |
+| web | 15 | 仓库根：`python -m unittest discover -s web -q`（demo 装配 + 反代契约 + 降级语义） |
 
-**一键复跑全部**：`python .github/scripts/run_suites.py --expect 424`
+**一键复跑全部**：`python .github/scripts/run_suites.py --expect 441`
 （目录差异已固化在脚本里，不必再手工切目录）
 **迁移执行验证**：`bash db/migrations/verify/run_verify.sh`（需 Docker 或 `DATABASE_URL`；001–005 断言组 A–O 共 77 条 × 2 轮）
+**前端演示**：`python web/serve.py`（默认 9090，五服务进程内拉起；端口被系统保留时逐个 `--experiment-port 18081` 等覆盖）
 
 ## TODO
 
@@ -279,17 +281,81 @@ prediction-url 错位修正。
 **立场**：反代不吞契约问题；前端显式携带租户/幂等头（不由代理注入）；
 demo 存储是内存替身但门禁不弱化；UI 渲染细节人工验收，单测钉传输面契约。
 
-### 17. [ ] 下一轮接续点（R3.13 建议）
+### 17. [ ] 未完成事项总清单（截至 R3.12 · 2026-12-07 汇总）
 
-- **推荐批次落表 / 真库写侧接线**：recommendation 表批次语义对齐（001 已有表）；
-  model_registry / feature_set / dataset_snapshot uuid FK 图谱落 pg（R3.11
-  列口径已就位）——demo 栈的 DemoStore 对齐 pg 后即生产可部署
-- **B08 后续**：配方工作台表单对接真实导入 CSV（现 demo 固定合成批次）；
+> 汇集散落在 §5–§16 各轮「遗留替身」与 ITERATION_BACKLOG §6 的全部未完成项，
+> 按优先序分四类。此处为唯一待办清单，完成一项即在此勾选并回填出处轮次。
+
+#### 17.1 下一轮接续（R3.13 候选，按推荐优先序）
+
+- [ ] **真库写侧接线**：model_registry / feature_set / dataset_snapshot 的 uuid FK
+  图谱落 pg（R3.11 列口径已就位）；recommendation 批次语义对齐落表（001 已有表，
+  DbPoolReader/DbPool 已是读侧口径）——demo 栈 DemoStore 对齐 pg 后即生产可部署
+- [ ] **约束库 T0 重建落表**：`doe_design.params_json.candidates` 写入端（补全候选池
+  生产侧，与 DbPoolReader 读侧对齐；现 demo 栈由装配器代写）
+- [ ] **B08 后续**：配方工作台表单对接真实导入 CSV（现 demo 固定合成批次）；
   模型卡页面（GET /models/{v}/model-card 契约已有、页面未接）
-- **约束库 T0 重建落表**：`doe_design.params_json.candidates` 写入端
-- **B10** 权限矩阵细表 + RLS 策略测试；**B11** 气隙离线包与三层回滚演练；
-  **B13** 剩余（import-linter、OpenAPI diff）
-- **B12** 白皮书改写（卡客户基线确认）；**B14** 多材料体系配置化扩展验证（卡一期闭环）
+- [ ] **quality_rule 扩展**：工艺规则 R-05 仅温度下限，工艺边界完整化属规则库扩展
+  （R3.7 实测口径遗留）
+
+#### 17.2 遗留替身与硬化项（按服务，生产替换路径已明）
+
+**data-hub-svc（R3.3/R3.6 遗留）**
+- [ ] `source_ref` 本地文件读取 → MinIO 对象存储接入
+- [ ] 202 任务视图同步执行 → 入 `batch` 队列异步化
+- [ ] 幂等键表进程内内存 → 落库跨实例共享（experiment/active_learning 同此项）
+- [ ] 血缘去重「先查后插」→ DB 级唯一索引 + 单语句原子化（001 无唯一约束）
+- [ ] 跨服务事件消费：真实部署应由事件订阅方回放 `domain_event` 后调 `LineageWriter.consume`
+- [ ] `predicted_by`（预测→模型）边待 prediction_log 落库后补推导规则
+
+**experiment-svc（R3.4 遗留）**
+- [ ] 实验质量判定引擎接入（data-hub QC 链路补齐后；optimization 已复用 QC 引擎，
+  experiment 侧判定尚未接）
+- [ ] `recommendation_batch_id` 按 uuid 直存 → 批次 code 解析待补（随批次落表一起做）
+
+**prediction-svc（R3.5 遗留）**
+- [ ] 模型工件加载接 MinIO（现 `db://` 走 model_artifact 表，RegistrySurrogate 已接；
+  对象存储接入后 `db://` 协议外移，接口不变）
+- [ ] OOD 生产检测器（§5.3，现包络两级替身；即保留项 5 之⑤）
+- [ ] 解释器 shap-group（现 explain 一律 deferred）
+- [ ] `candidate_set_ref` 本地文件 → MinIO
+- [ ] 批量任务同步执行 → 入 `batch` 队列
+
+**optimization-svc（R3.7 遗留）**
+- [ ] 任务态/前沿进程内 dict → 入 `batch` 队列表
+- [ ] 同步执行 → 异步化（契约语义为分钟级异步搜索）
+- [ ] `max_runtime_s` 强制（现仅 `max_evaluations` 严格计数）
+- [ ] proposer 候选池接 data-hub 历史配方版本 + MinIO
+- [ ] predictor HTTP 客户端重试/熔断
+
+**active-learning-svc（R3.8–R3.10 遗留）**
+- [ ] 幂等跨实例共享（同 data-hub 项）
+- [ ] 推荐批次落表（随 17.1 批次语义对齐一起做）
+- [ ] 事件投递 outbox 化（现落库后同事务同步消费；experiment 同惯例）
+
+**web（R3.12 遗留）**
+- [ ] UI 渲染细节人工验收（单测只钉传输面契约；未引入 playwright 重依赖）
+
+#### 17.3 保留项 5 剩余（替身口径替换，长期项）
+
+- [ ] ① artifact 校验和：MinIO 字节流哈希（现规范化 JSON sha256，`load_artifact`
+  复算已接真——仅差对象存储）
+- [ ] ② 影子观察量：重复探测计 prediction_log → 真实请求节拍
+- [ ] ③ 灰度分流：阶梯替身 → 真实流量分片
+- [ ] ④ C2/T2 中位偏差：合成对拍 → 真实双版本在线对拍
+- [ ] ⑤ OOD 两级 severe 拒答替身 → 生产检测器（同 17.2 prediction 项）
+
+#### 17.4 B 系列剩余（一期范围外或挂起）
+
+- [ ] **B10**：权限矩阵细表 + RLS 策略细表测试（P2；迁移断言 A–O 77 条可作回归底座）
+- [ ] **B11**：气隙离线包与三层回滚演练（P2）
+- [ ] **B13**：剩余工程化——import-linter、OpenAPI diff
+- [ ] **B12**：白皮书改写（**卡客户基线确认**）
+- [ ] **B14**：多材料体系配置化扩展验证（**卡一期闭环**）
+- [ ] B09 事件消费方部署形态（事件订阅服务回放 domain_event）——随 B10/B11 一并考虑
+
+**R3 全程不做**（不可协商）：真实数据接入测试环境、多租户管理 UI、LIMS 对接、
+知识图谱、生成模型、GNN、私有 LLM。
 
 ## 提交与协作惯例（不可协商）
 
