@@ -74,10 +74,11 @@ class DemoStore(SkeletonStore):
       「内存行能写、真库写不进」的错位在 demo 即暴露，而非上线时。
     """
 
-    #: 与真库写入口径逐字对齐的表（uuid FK 图谱 + 批次落表，R3.13）
+    #: 与真库写入口径逐字对齐的表（uuid FK 图谱 + 批次落表，R3.13；
+    #: doe_design 随 R3.14 候选池写入端加入）
     _PG_VALIDATED = frozenset({
         "dataset_snapshot", "feature_set", "model_registry",
-        "model_artifact", "recommendation",
+        "model_artifact", "recommendation", "doe_design",
     })
 
     def insert(self, table: str, row: dict) -> dict:
@@ -116,27 +117,17 @@ class StaticReader:
         return self.rows
 
 
+#: demo 主数据身份（显式传给生产反变换；写入端不猜物料）
+MATERIAL_IDS = {
+    "resin": "RESIN-DEMO", "curing_agent": "CUR-DEMO",
+    "filler": "FILL-DEMO", "dispersant": "DISP-DEMO",
+}
+
+
 def x_to_formula(x: list[float]) -> dict:
-    """FS-v1.0 原始八维 → 契约 FormulaSpec（与 featurize.formula_to_x
-    严格互逆；post_cure 维按一期口径二值 0/150）。"""
-    return {
-        "components": [
-            {"material_id": "RESIN-DEMO", "role": "resin",
-             "phr": round(float(x[0]) * 100.0, 2)},
-            {"material_id": "CUR-DEMO", "role": "curing_agent",
-             "phr": float(x[1])},
-            {"material_id": "FILL-DEMO", "role": "filler",
-             "phr": float(x[2])},
-            {"material_id": "DISP-DEMO", "role": "dispersant",
-             "phr": float(x[3])},
-        ],
-        "process": {
-            "cure_temp_c": float(x[4]),
-            "cure_time_min": int(round(float(x[5]) * 60)),
-            "post_cure": float(x[6]) >= 75.0,
-            "ambient_rh_pct": float(x[7]),
-        },
-    }
+    """demo 侧薄封装：反变换单一来源在生产写入端（R3.14）。"""
+    from datahub.constraint_pool import x_to_formula as _x_to_formula
+    return _x_to_formula(x, material_ids=MATERIAL_IDS)
 
 
 def make_demo_rows(n: int = 40, seed: int = 11) -> list[dict]:
@@ -331,10 +322,17 @@ def build_demo_stack(seed: int = 11) -> dict:
         if x and world.is_feasible(x):
             candidates.append({"candidate_id": r["id"], "x": list(x),
                                "formula": x_to_formula(x)})
-    store.insert("doe_design", {
-        "project_id": store.resolve_master("project", PROJECT_CODE),
-        "code": "DEMO-POOL", "method": "demo-synthetic",
-        "params_json": {"candidates": candidates}})
+    from datahub.constraint_pool import ConstraintPoolWriter, PoolSpec
+    # R3.14：装配器不再自写候选池行——走生产写入端（形状/公式互逆/无标签/
+    # 内容寻址版本/按 code 幂等/pg 列口径校验）。候选 x 源于合成约束库
+    # （world.generate_candidates 的 T0 替身），非实验结果反推。
+    ConstraintPoolWriter(store).rebuild(
+        project_id=store.resolve_master("project", PROJECT_CODE),
+        spec=PoolSpec(
+            code="DEMO-POOL", candidates=candidates,
+            constraint_set_version=dh.rule_set().version,
+            method="demo-synthetic-t0",
+            source_ref="demo://constraint-library/t0"))
     al = assemble_service(store, MODEL_VERSION, "tg_like",
                           event_consumers=(LineageWriter(store).consume,),
                           project_id=store.resolve_master("project",

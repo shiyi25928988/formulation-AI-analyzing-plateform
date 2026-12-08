@@ -207,6 +207,20 @@ class TestProxyFiveLinks(_Stack):
                 "content_hash": "sha256:" + "0" * 64,
                 "created_by": "t", "label": "骨架替身列，真库写不进"})
 
+    def test_demo_pool_lands_via_production_writer(self):
+        """R3.14：demo 不再代写 doe_design 行——候选池由写入端落表。"""
+        row = self.store.where("doe_design", code="DEMO-POOL")[0]
+        params = row["params_json"]
+        self.assertTrue(params["pool_version"].startswith("POOL-"))
+        self.assertTrue(params["constraint_set_version"].startswith("QC-"))
+        self.assertEqual(params["candidate_count"], len(params["candidates"]))
+        self.assertEqual(params["source_ref"], "demo://constraint-library/t0")
+        from prediction.featurize import formula_to_x
+        for c in params["candidates"]:
+            self.assertEqual(set(c), {"candidate_id", "x", "formula"})
+            for a, b in zip(formula_to_x(c["formula"]), c["x"]):
+                self.assertAlmostEqual(a, b, places=6)
+
     def test_recommendation_row_landed(self):
         """R3.13 批次落表：recommend 经 pg_batch_writer 落 recommendation 行
         （batch_code = 契约批次标识，input_snapshot_id = uuid 外键）。"""
