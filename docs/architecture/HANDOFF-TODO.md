@@ -1,7 +1,7 @@
 # 交接 TODO（2026-11-25 · 切换工作电脑）
 
 > 本文件为跨机器交接快照。新环境 clone 本仓库后，以本文档 + `ITERATION_BACKLOG.md` §5（迭代记录）+ `R2-ACCEPTANCE-SUMMARY.md` §6（保留项）为权威进度源，无需其他会话上下文。
-> **当前 HEAD**：R3.14 交付（见 git log / ITERATION_BACKLOG §5 R3.14 行）。每完成一项，请更新本文档勾选状态并按惯例提交。
+> **当前 HEAD**：R3.14 交付（`c5ef73a` 代码 / `b2bdcda` 文档；见 git log / ITERATION_BACKLOG §5 R3.14 行）。每完成一项，请更新本文档勾选状态并按惯例提交。
 
 ## 环境基线（新电脑需重建）
 
