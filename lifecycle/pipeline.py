@@ -87,6 +87,24 @@ def feature_set_id_of(store, feature_set_version: str | None) -> str:
     return rows[0]["id"]
 
 
+def snapshot_uuid_of(store, snapshot_code: str | None) -> str:
+    """dataset_snapshot code（SNP pattern 契约口径）→ 行 uuid 外键。
+
+    R3.13 口径分流：注册行 ``dataset_snapshot_id`` 萰 uuid FK（001 DDL），
+    事件与 provenance 仍走 code。快照在 T0 前必已冻结（G0 三元组绑定），
+    缺失即拒绝入册——provenance 不容猜测。
+    """
+    from skeleton.store import StoreError
+    if not snapshot_code:
+        raise StoreError("dataset_snapshot_id 缺失——快照未冻结，拒绝入册")
+    rows = store.where("dataset_snapshot", code=snapshot_code)
+    if not rows:
+        raise StoreError(
+            f"dataset_snapshot code={snapshot_code!r} 不存在——"
+            "model_registry.dataset_snapshot_id 缺 FK 目标，拒绝入册")
+    return rows[0]["id"]
+
+
 class LifecyclePipeline:
     """单代际候选模型的编排视图：一个 SkeletonPipeline + 生命周期注册表。
 
@@ -130,7 +148,9 @@ class LifecyclePipeline:
             feature_set_version=m.get("feature_set_version"),
             feature_set_id=feature_set_id_of(
                 self.pipe.store, m.get("feature_set_version")),
-            dataset_snapshot_id=m.get("dataset_snapshot_id"),
+            dataset_snapshot_id=snapshot_uuid_of(
+                self.pipe.store, m.get("dataset_snapshot_id")),
+            dataset_snapshot_code=m.get("dataset_snapshot_id"),
             gate_report={k: report[k]
                          for k in ("passed", "checked_rules", "results")},
             metrics=m)

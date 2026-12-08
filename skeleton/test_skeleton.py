@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import sys
 import unittest
+import uuid
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT not in sys.path:
@@ -78,7 +79,26 @@ class TestStep2Snapshot(unittest.TestCase):
         store, _, _ = fresh_pipeline()
         snap = store.where("dataset_snapshot")[0]
         with self.assertRaises(AppendOnlyError):
-            store.update("dataset_snapshot", snap["id"], {"n_rows": 0})
+            store.update("dataset_snapshot", snap["id"], {"row_count": 0})
+
+    def test_snapshot_row_real_ddl_caliber(self):
+        """R3.13：快照行走 001 DDL 口径——行主键 uuid（FK 图谱）、契约
+        标识走 code（SNP pattern）、骨架元数据进 scope_json。"""
+        store, pipe, _ = fresh_pipeline()
+        snap = store.where("dataset_snapshot")[0]
+        self.assertRegex(snap["code"], r"^SNP-\d{8}-[0-9a-f]{8}$")
+        uuid.UUID(snap["id"])                      # 行主键 uuid 形态
+        self.assertEqual(pipe.snapshot_id, snap["code"])
+        self.assertEqual(pipe.snapshot_uuid, snap["id"])
+        scope = snap["scope_json"]
+        self.assertIn("label", scope)              # 骨架元数据入 scope_json
+        self.assertIn("row_ids", scope)
+        self.assertIn("qc_rule_set_version", scope)
+        self.assertEqual(snap["row_count"], len(scope["row_ids"]))
+        self.assertRegex(snap["content_hash"], r"^sha256:[0-9a-f]{64}$")
+        self.assertEqual(snap["created_by"], "skeleton")
+        for legacy in ("label", "row_ids", "n_rows", "qc_rule_set_version"):
+            self.assertNotIn(legacy, snap)         # 替身顶列消除
 
     def test_formula_version_is_append_only(self):
         store, _, _ = fresh_pipeline()
@@ -255,6 +275,27 @@ class TestRegistrySingleSchema(unittest.TestCase):
         for a in arts:
             self.assertEqual(set(a["payload"]["metrics"]),
                              {"tg_like", "lap_shear_like"})
+
+    def test_registry_uuid_fk_graph(self):
+        """R3.13 uuid FK 图谱：注册行 feature_set_id / dataset_snapshot_id
+        解析到真实 uuid 外键（快照/特征集行主键），契约 code 不进 FK 列。"""
+        import uuid as _uuid
+        store, pipe, _ = fresh_pipeline()
+        rows = store.where("model_registry")
+        self.assertTrue(rows)
+        snap_codes = {s["code"] for s in store.where("dataset_snapshot")}
+        fs_versions = {f["version"] for f in store.where("feature_set")}
+        for r in rows:
+            _uuid.UUID(r["dataset_snapshot_id"])       # uuid FK 形态
+            _uuid.UUID(r["feature_set_id"])
+            snap = store.where("dataset_snapshot",
+                               id=r["dataset_snapshot_id"])
+            self.assertEqual(len(snap), 1)             # FK 目标真实存在
+            self.assertIn(snap[0]["code"], snap_codes)
+            fs = store.where("feature_set", id=r["feature_set_id"])
+            self.assertEqual(len(fs), 1)
+            self.assertIn(fs[0]["version"], fs_versions)
+            self.assertNotIn("SNP-", r["dataset_snapshot_id"])
 
 
 class TestStep9ClosedLoop(unittest.TestCase):

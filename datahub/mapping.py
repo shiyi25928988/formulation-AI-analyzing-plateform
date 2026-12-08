@@ -175,6 +175,25 @@ TABLE_SPECS: dict[str, TableSpec] = {
                  "generator_version", "created_at"),
         required=("version", "definition_hash", "generator_version"),
     ),
+    # ---- recommendation（001 §9 + 006 补 batch_code，R3.13 批次落表）----
+    # 契约批次标识 recommendation_batch_id（RB-YYYYMMDD-xxxxxxxx，AL 服务
+    # _batch_id 生成）在 001 无处可放——同类缺口第四次出现（state_log 004 /
+    # expression 003 / 事件信封 003 / priority 004），006 补 batch_code 列
+    # UNIQUE(tenant_id, batch_code)，批次可反查、experiment 可按 code 解析。
+    # batch_id 为 uuid FK → doe_design（候选池批次）；input_snapshot_id 为
+    # uuid FK → dataset_snapshot（行口径）；契约 provenance 仍走 code。
+    # 非 append-only：采纳时 experiment-svc 回写 state/decided_by/decided_at。
+    "recommendation": TableSpec(
+        columns=("id", "tenant_id", "project_id", "batch_id", "batch_code",
+                 "candidates_json", "scores_json", "model_version",
+                 "constraint_set_version", "input_snapshot_id", "state",
+                 "decided_by", "decided_at", "created_at"),
+        required=("project_id", "batch_code", "candidates_json",
+                  "scores_json", "model_version", "constraint_set_version",
+                  "input_snapshot_id"),
+        jsonb=frozenset({"candidates_json", "scores_json"}),
+        defaults={"state": "proposed"},
+    ),
 }
 
 #: 003 的 domain_event 由 pg_store.emit 专用写入，不走通用 insert

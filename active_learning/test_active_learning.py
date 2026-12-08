@@ -335,6 +335,82 @@ class TestIdempotency(unittest.TestCase):
                            lambda: svc.recommend(body(batch_size=5)))
 
 
+class TestBatchWriter(unittest.TestCase):
+    """R3.13 批次落表端口：成功推荐写 recommendation（001 + 006 batch_code）。
+
+    立场：先持久化后广播；落表失败 = 批次失败（retryable）——契约批次
+    标识不入库的批次不允许对外发布，否则 experiment-svc 无法按 code
+    解析采纳（批次语义悬空）。
+    """
+
+    def test_writer_called_on_success(self):
+        calls = []
+        svc = make_svc(batch_writer=calls.append)
+        _, task = svc.recommend(body())
+        self.assertEqual(task["status"], "succeeded")
+        self.assertEqual(len(calls), 1)
+        rec = calls[0]
+        self.assertRegex(rec["batch_code"], r"^RB-\d{8}-[0-9a-f]{8}$")
+        self.assertEqual(rec["batch_code"],
+                         task["result_ref"].split(":", 1)[1])
+        self.assertEqual(rec["model_version"], "M-v1.0.0")
+        self.assertEqual(len(rec["candidates"]), 3)
+        self.assertEqual(
+            set(rec["scores"]),
+            {c["candidate_id"] for c in rec["candidates"]})
+
+    def test_writer_failure_fails_batch_retryable(self):
+        def boom(rec):
+            raise RuntimeError("db down")
+        svc = make_svc(batch_writer=boom)
+        _, task = svc.recommend(body())
+        self.assertEqual(task["status"], "failed")
+        self.assertTrue(task["failure"]["retryable"])
+        self.assertIn("落表失败", task["failure"]["reason"])
+
+    def test_no_writer_skips_persist(self):
+        """batch_writer 缺省 = 不落表（服务层单测口径；生产装配必配）。"""
+        svc = make_svc()
+        _, task = svc.recommend(body())
+        self.assertEqual(task["status"], "succeeded")
+
+    def test_pg_batch_writer_lands_real_row(self):
+        """pg_batch_writer：真 DDL 行形状（uuid FK 图谱 + 006 batch_code）。"""
+        import sys as _sys
+        from pathlib import Path
+        root = str(Path(__file__).resolve().parent.parent)
+        if root not in _sys.path:
+            _sys.path.insert(0, root)
+        from web.demo_stack import DemoStore
+        from active_learning.service import pg_batch_writer
+
+        store = DemoStore(tenant_id="T-0001", project_id="P-DEMO")
+        store.insert("project", {"code": "P-0001", "name": "p"})
+        pid = store.resolve_master("project", "P-0001")
+        snap = store.insert("dataset_snapshot", {
+            "code": "SNP-20261207-aaaaaa01", "scope_json": {},
+            "storage_ref": "minio://s.json", "row_count": 0,
+            "content_hash": "sha256:" + "0" * 64, "created_by": "t"})
+        doe = store.insert("doe_design", {
+            "project_id": pid, "code": "POOL-1", "method": "m",
+            "params_json": {"candidates": []}})
+        row = pg_batch_writer(store, project_id=pid)({
+            "batch_code": "RB-20261207-00000001",
+            "candidates": [{"candidate_id": "c1", "expected_gain": 0.5}],
+            "scores": {"c1": 0.5},
+            "model_version": "M-v1.0.0",
+            "pool_ref": "doe:POOL-1",
+            "dataset_snapshot_id": "SNP-20261207-aaaaaa01"})
+        self.assertEqual(row["batch_code"], "RB-20261207-00000001")
+        self.assertEqual(row["batch_id"], doe["id"])
+        self.assertEqual(row["input_snapshot_id"], snap["id"])
+        self.assertEqual(row["project_id"], pid)
+        self.assertEqual(row["state"], "proposed")
+        self.assertEqual(row["constraint_set_version"], "rules:default")
+        self.assertEqual(len(store.where(
+            "recommendation", batch_code="RB-20261207-00000001")), 1)
+
+
 class TestPgEventSink(unittest.TestCase):
     """事件总线适配：emit -> domain_event（pg_store.emit 内含双门禁）。"""
 
@@ -606,6 +682,12 @@ class TestRegistrySurrogate(unittest.TestCase):
                                           "definition_hash": "h",
                                           "generator_version": "gv"})
         store._fs_id = fs["id"]                 # registry 外键用真实 id
+        # R3.13 uuid FK 图谱：快照行主键 uuid，code 走契约 SNP 口径
+        snap = store.insert("dataset_snapshot", {
+            "code": "SNP-20261207-deadbeef", "scope_json": {},
+            "storage_ref": "minio://s.json", "row_count": 0,
+            "content_hash": "sha256:" + "0" * 64, "created_by": "t"})
+        store._snp_id = snap["id"]
         store.insert("doe_design", {"project_id": "P-1", "code": "LHS-001",
                                     "method": "LHS",
                                     "params_json": {"candidates":
@@ -617,7 +699,7 @@ class TestRegistrySurrogate(unittest.TestCase):
         store.insert("model_registry", {
             "model_type": "lgbm_multitask",
             "version": version, "feature_set_id": store._fs_id,
-            "dataset_snapshot_id": "SNP-20261207-deadbeef",
+            "dataset_snapshot_id": store._snp_id,
             "metrics_json": {}, "stage": stage, "artifact_ref": ref,
         })
 
@@ -725,7 +807,7 @@ class TestAssembleService(unittest.TestCase):
         store.insert("model_registry", {
             "model_type": "lgbm_multitask",
             "version": "M-v1.0.0", "feature_set_id": store._fs_id,
-            "dataset_snapshot_id": "SNP-20261207-deadbeef",
+            "dataset_snapshot_id": store._snp_id,
             "metrics_json": {}, "stage": "production",
             "artifact_ref": "db://model_artifact/M-v1.0.0"})
         svc = assemble_service(store, "M-v1.0.0", "tg_like")

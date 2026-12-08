@@ -69,9 +69,23 @@ class DemoStore(SkeletonStore):
     * ``resolve_master``（experiment/datahub 按 code 解析主数据 id）；
     * ``emit`` 返回信封形状 ``{"type", "data", ...}``——LineageWriter.consume
       只读这两键（真库 domain_event 行同口径）。
+    * R3.13 起对登记表强制 pg 写侧校验（``_PG_VALIDATED`` 五表走
+      ``mapping.build_insert``：列集 ⊆ DDL、必填齐备、jsonb 归一）——
+      「内存行能写、真库写不进」的错位在 demo 即暴露，而非上线时。
     """
 
+    #: 与真库写入口径逐字对齐的表（uuid FK 图谱 + 批次落表，R3.13）
+    _PG_VALIDATED = frozenset({
+        "dataset_snapshot", "feature_set", "model_registry",
+        "model_artifact", "recommendation",
+    })
+
     def insert(self, table: str, row: dict) -> dict:
+        if table in self._PG_VALIDATED:
+            from datahub.mapping import TABLE_SPECS, build_insert
+            build_insert(table, dict(row), tenant_id=self.tenant_id)
+            # 对齐 pg DEFAULT：spec.defaults 进落表行（state 默认 proposed 等）
+            row = {**TABLE_SPECS[table].defaults, **row}
         row = dict(row)
         if "id" not in row:
             row["id"] = str(uuid.uuid4())
@@ -263,10 +277,13 @@ def build_demo_stack(seed: int = 11) -> dict:
         "metrics_json": {"rmse": rmse, "trained_n": len(X_train)}})
 
     # ---- prediction：bundle 从注册行口径构造 ------------------------------
+    # R3.13 口径分流：provenance.dataset_snapshot_id 走契约 SNP pattern
+    # code；注册行的 uuid 外键仅落 model_registry 行。
+    snapshot_code = snap["code"]
     bundle = ModelBundle(
         model_version=MODEL_VERSION,
         feature_set_version=factory.version,
-        dataset_snapshot_id=snap["id"],
+        dataset_snapshot_id=snapshot_code,
         registry_id=registry_row["id"],
         metrics={code: MetricModel(unit=m["unit"],
                                    predictor=m["ensemble"],
@@ -319,7 +336,9 @@ def build_demo_stack(seed: int = 11) -> dict:
         "code": "DEMO-POOL", "method": "demo-synthetic",
         "params_json": {"candidates": candidates}})
     al = assemble_service(store, MODEL_VERSION, "tg_like",
-                          event_consumers=(LineageWriter(store).consume,))
+                          event_consumers=(LineageWriter(store).consume,),
+                          project_id=store.resolve_master("project",
+                                                          PROJECT_CODE))
 
     # ---- experiment --------------------------------------------------------
     exp = ExperimentService(store)

@@ -105,6 +105,15 @@ run_file "$HERE/005_assertions.sql"
 step "断言 N+O（005 RLS 隔离 / 角色权限）"
 run_file "$HERE/005_rls_assertions.sql"
 
+step "up 006_recommendation_batch_code"
+run_file "$MIG/006_recommendation_batch_code.sql"
+
+step "断言 P（006 batch_code 结构口径 / 唯一性 / 采纳回写 / RLS 保持）"
+run_file "$HERE/006_assertions.sql"
+
+step "down 006_recommendation_batch_code"
+run_file "$MIG/006_recommendation_batch_code.down.sql"
+
 step "down 005_model_artifact"
 run_file "$MIG/005_model_artifact.down.sql"
 
@@ -178,5 +187,11 @@ run_file "$HERE/005_assertions.sql"
 
 step "二次 up 后重跑断言 N+O"
 run_file "$HERE/005_rls_assertions.sql"
+
+step "二次 up 006_recommendation_batch_code"
+run_file "$MIG/006_recommendation_batch_code.sql"
+
+step "二次断言 P（006）"
+run_file "$HERE/006_assertions.sql"
 
 printf '\n\033[32mMIGRATION VERIFY OK（up -> 断言 -> down -> up -> 断言）\033[0m\n'

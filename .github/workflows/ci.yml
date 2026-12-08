@@ -33,7 +33,7 @@ jobs:
           python-version: '3.13'
 
       - name: 十三套件（--expect 防止测试被静默删减）
-        run: python .github/scripts/run_suites.py --expect 441
+        run: python .github/scripts/run_suites.py --expect 453
 
       - name: 契约校验器
         working-directory: packages/contracts/tools

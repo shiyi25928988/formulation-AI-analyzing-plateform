@@ -61,8 +61,11 @@ def register_ok(lc: ModelLifecycleStore, version="M-v1.0.0",
                                                _artifact_payload()),
                        feature_set_version=kw.pop("feature_set_version",
                                                   "FS-v1.0"),
-                       feature_set_id=kw.pop("feature_set_id", "FS-ROW-1"),
-                       dataset_snapshot_id="SNP-20261124-aaaaaaaa",
+                       feature_set_id=kw.pop("feature_set_id",
+                                             "00000000-0000-4000-8000-0000000000f1"),
+                       dataset_snapshot_id=kw.pop(
+                           "dataset_snapshot_id",
+                           "00000000-0000-4000-8000-0000000000f2"),
                        **kw)
 
 
@@ -84,6 +87,17 @@ class TestT0Register(unittest.TestCase):
         payload, checksum = load_artifact(s, "M-v1.0.0")
         self.assertEqual(checksum, art[0]["checksum"])
         self.assertIn("tg_like", payload["metrics"])
+
+    def test_registry_row_uuid_fk_caliber(self):
+        """R3.13 uuid FK 图谱：注册行 feature_set_id/dataset_snapshot_id
+        为 uuid 外键形态（001 DDL），契约 code（SNP/FS-v）不进 FK 列。"""
+        import uuid as _uuid
+        s, lc = fresh()
+        row = register_ok(lc)
+        _uuid.UUID(row["feature_set_id"])
+        _uuid.UUID(row["dataset_snapshot_id"])
+        self.assertNotIn("SNP-", row["dataset_snapshot_id"])
+        self.assertNotIn("FS-", row["feature_set_id"])
 
     def test_registry_row_matches_real_ddl_columns(self):
         """保留项 5 机械钉住：注册行列名 ⊆ datahub.mapping 真 DDL 规格

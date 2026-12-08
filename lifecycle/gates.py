@@ -122,8 +122,9 @@ def run_register_gate(pipe, *, prev_rmse: dict | None = None,
     # ---- G0 三元组绑定 -------------------------------------------------
     fs_rows = pipe.store.where("feature_set",
                                version=pipe.feature_set_version)
+    # R3.13 口径分流：snapshot_id 是契约 code（SNP pattern），行查询走 code
     snap_rows = pipe.store.where("dataset_snapshot",
-                                 id=pipe.snapshot_id)
+                                 code=pipe.snapshot_id)
     # feature_set 行真 DDL 口径：定义哈希列 definition_hash（001 §9）
     fp_reg = fs_rows[0].get("definition_hash") if fs_rows else None
     fp_cur = (pipe.feature_factory.fingerprint()

@@ -24,6 +24,8 @@ import math
 import random
 import sys
 import os
+import uuid
+from datetime import datetime, timezone
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT not in sys.path:
@@ -31,6 +33,16 @@ if _ROOT not in sys.path:
 
 from tests.replay import synthetic as world          # noqa: E402  合成世界单一来源
 from active_learning.surrogate import TreeEnsemble   # noqa: E402  生产 surrogate 实现
+
+
+def _snapshot_code() -> str:
+    """契约 DatasetSnapshotId pattern：``SNP-YYYYMMDD-xxxxxxxx``。
+
+    R3.13 口径分流：快照**行主键**是 uuid（001 DDL FK 图谱），SNP pattern
+    是**契约标识**落 ``code`` 列——事件与 provenance 继续用 code。
+    """
+    return (f"SNP-{datetime.now(timezone.utc).strftime('%Y%m%d')}"
+            f"-{uuid.uuid4().hex[:8]}")
 from features import factory as ffactory             # noqa: E402  特征单一来源（B07）
 from ingest import (                                 # noqa: E402  B05：QC 单一来源
     DEFAULT_RULE_SET, DataImporter, blocking_problems,
@@ -96,7 +108,8 @@ class SkeletonPipeline:
         self.eval_rows = None             # 固定评估集（门禁可比性）
         self.feature_set_version = None
         self.feature_factory = None       # B07：版本化特征工厂实例
-        self.snapshot_id = None
+        self.snapshot_id = None           # 契约口径：SNP pattern code
+        self.snapshot_uuid = None         # 行 FK 口径：dataset_snapshot.uuid
         self.model_version = None
         self.prev_eval_rmse = None
         self.performed_ids: set[str] = set()
@@ -164,27 +177,37 @@ class SkeletonPipeline:
              "label": label},
             sort_keys=True, ensure_ascii=False, separators=(",", ":"))
         content_hash = "sha256:" + hashlib.sha256(basis.encode("utf-8")).hexdigest()
+        # R3.13 真 DDL 口径（001 dataset_snapshot）：行主键 uuid（FK 图谱），
+        # 契约标识走 code（SNP pattern）；骨架元数据（label/行清单/归一/
+        # QC 冻结）进 scope_json——快照可复现性与 B05 冻结语义不弱化。
+        code = _snapshot_code()
         snap = self.store.insert("dataset_snapshot", {
-            "tenant_id": self.store.tenant_id, "label": label,
-            "row_ids": row_ids,
-            "unit_normalization": {
-                "phr": "as-recorded (already normalized, DECIMAL(12,4))",
-                "temp": "degC", "time": "h", "rh": "%"},
-            "n_rows": len(rows),
+            "tenant_id": self.store.tenant_id, "code": code,
+            "scope_json": {
+                "label": label, "row_ids": row_ids,
+                "unit_normalization": {
+                    "phr": "as-recorded (already normalized, DECIMAL(12,4))",
+                    "temp": "degC", "time": "h", "rh": "%"},
+                # B05：规则版本与 QC 报告随快照冻结（§7.1），训练可复现。
+                "qc_rule_set_version": self.qc_rule_set.version,
+                "qc_report_ref": (self.qc_report.batch_id
+                                  if self.qc_report else None),
+            },
+            "storage_ref": f"minio://snapshots/{code}.json",
+            "row_count": len(rows),
             "content_hash": content_hash,
-            # B05：规则版本与 QC 报告随快照冻结（§7.1），训练可复现。
-            "qc_rule_set_version": self.qc_rule_set.version,
-            "qc_report_ref": self.qc_report.batch_id if self.qc_report else None,
+            "created_by": "skeleton",
         })
-        self.snapshot_id = snap["id"]
+        self.snapshot_id = code
+        self.snapshot_uuid = snap["id"]
         # 契约 DatasetSnapshotFrozen：dataset_snapshot_id 走 DatasetSnapshotId
         # pattern（SNP-YYYYMMDD-xxxxxxxx），content_hash 32–128 字符。
         self.store.emit("data-hub-svc", "DatasetSnapshotFrozen",
-                        {"dataset_snapshot_id": snap["id"],
+                        {"dataset_snapshot_id": code,
                          "content_hash": content_hash,
                          "train_row_count": len(rows)},
                         event_id=f"SNAP-{label}")
-        return snap["id"]
+        return code
 
     # ---- 步骤 3：特征工厂（单一事实来源 + 版本化 + 审批注册，B07） ----------
 
@@ -280,7 +303,8 @@ class SkeletonPipeline:
             feature_set_version=m.get("feature_set_version"),
             feature_set_id=feature_set_id_of(self.store,
                                              m.get("feature_set_version")),
-            dataset_snapshot_id=m.get("dataset_snapshot_id"),
+            dataset_snapshot_id=self.snapshot_uuid,
+            dataset_snapshot_code=self.snapshot_id,
             gate_report={k: report[k]
                          for k in ("passed", "checked_rules", "results")},
             metrics=m)

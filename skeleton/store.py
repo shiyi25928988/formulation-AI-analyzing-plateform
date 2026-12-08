@@ -86,13 +86,13 @@ def _rid(prefix: str) -> str:
 def _snapshot_id() -> str:
     """契约 DatasetSnapshotId pattern：``SNP-YYYYMMDD-xxxxxxxx``。
 
-    快照 ID 会原样出现在 DatasetSnapshotFrozen / DataAccepted / ModelTrained
-    的 ``dataset_snapshot_id`` 字段里，替身生成必须满足契约 pattern，否则
-    「替身能跑、真库合规」这件事无法验证。
+    R3.13 口径分流：快照**行主键**是 uuid 外键形态（001 DDL），SNP pattern
+    是**契约标识**，落 ``code`` 列——事件（DatasetSnapshotFrozen /
+    DataAccepted / ModelTrained 的 ``dataset_snapshot_id`` 字段）与
+    provenance 继续用 code。生成职责移到 skeleton.pipeline._snapshot_code
+    （行与契约标识同点生成），本工厂不再承担 SNP 语义。
     """
-    import uuid
-    return (f"SNP-{datetime.now(timezone.utc).strftime('%Y%m%d')}"
-            f"-{uuid.uuid4().hex[:8]}")
+    return _uuid_id()
 
 
 def _uuid_id() -> str:
@@ -103,7 +103,10 @@ def _uuid_id() -> str:
 
 #: 主键形态必须满足契约的表（其余表沿用可读前缀 ``_rid``）
 ID_FACTORIES = {
-    "dataset_snapshot": _snapshot_id,     # DatasetSnapshotId pattern
+    # R3.13：uuid FK 图谱表——行主键 uuid（001 DDL）；契约标识走 code/
+    # version 列（快照 SNP 由 skeleton.pipeline._snapshot_code 生成）
+    "dataset_snapshot": _snapshot_id,
+    "feature_set": _uuid_id,
     "qc_reject": _uuid_id,                # ImportRowRejected.qc_reject_id 需 uuid
 }
 

@@ -21,8 +21,11 @@
     只约束「COMPLETED 时必带测试结果集」，行结构按 DDL test_result 列
     承载；``measured_at`` 落 ``test_condition_json.measured_at``（DDL 无
     独立列，不静默丢弃）；metric 按 code 解析 metric_definition；
-  * ``recommendation_batch_id`` 按 recommendation 记录 uuid 直存
-    （experiment.recommendation_id）；
+  * ``recommendation_batch_id`` 双口径（R3.13 批次语义对齐）：契约批次
+    标识（RB-YYYYMMDD-xxxxxxxx，006 recommendation.batch_code）按 code
+    解析 recommendation uuid 后落 experiment.recommendation_id（uuid FK），
+    并把批次回写为 accepted（decided_by=actor）；uuid 直存仍兼容（一期
+    过渡口径）。批次不存在 = 400（MasterDataNotFound 同径）；
   * 幂等键表：进程内内存（同 data-hub-svc 替身），真实实现落库。
 """
 from __future__ import annotations
@@ -45,6 +48,8 @@ TENANT_RE = re.compile(r"^T-[0-9]{4}$")
 IDEMPOTENCY_MIN, IDEMPOTENCY_MAX = 16, 128
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-"
                      r"[0-9a-f]{12}$", re.IGNORECASE)
+# 契约推荐批次标识（active-learning-svc _batch_id 生成；006 batch_code 落库口径）
+BATCH_CODE_RE = re.compile(r"^RB-[0-9]{8}-[0-9a-f]{8}$")
 
 
 class IdempotencyConflict(Exception):
@@ -147,15 +152,36 @@ class ExperimentService:
 
         project_id = self.store.resolve_master("project", self.project_code)
         rec_id = body.get("recommendation_batch_id")
-        if rec_id is not None and not UUID_RE.match(rec_id):
-            raise ValueError("recommendation_batch_id 须为 recommendation"
-                             " 记录 uuid（一期直存口径）")
+        rec_uuid = None
+        if rec_id is not None:
+            if UUID_RE.match(rec_id):
+                rec_uuid = rec_id          # uuid 直存（一期过渡口径，兼容）
+            elif BATCH_CODE_RE.match(rec_id):
+                # R3.13 批次语义对齐：按契约批次标识解析 uuid，采纳即回写
+                rows = self.store.where("recommendation",
+                                        batch_code=rec_id)
+                if not rows:
+                    raise MasterDataNotFound(
+                        f"推荐批次 {rec_id!r} 不存在（recommendation."
+                        "batch_code）；先经 active-learning-svc 推荐落表")
+                rec_uuid = rows[0]["id"]
+                if rows[0].get("state") == "proposed":
+                    self.store.update("recommendation", rec_uuid, {
+                        "state": "accepted",
+                        "decided_by": self.actor,
+                        "decided_at": datetime.now(timezone.utc)
+                                      .isoformat(timespec="seconds"),
+                    })
+            else:
+                raise ValueError(
+                    "recommendation_batch_id 须为 uuid 或契约批次标识"
+                    "（RB-YYYYMMDD-xxxxxxxx）")
 
         exp = self.store.insert("experiment", {
             "project_id": project_id,
             "code": f"EXP-{uuid.uuid4().hex[:8]}",
             "formula_version_id": fv_id,
-            "recommendation_id": rec_id,
+            "recommendation_id": rec_uuid,
             "priority": body.get("priority", "normal"),
             "state": INITIAL_STATE,
         })

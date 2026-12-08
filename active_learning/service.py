@@ -63,6 +63,7 @@ class ActiveLearningService:
                  pool_reader: Callable[[str], list[dict]] | None = None,
                  ood: EnvelopeOOD | None = None,
                  emit: Callable[[str, dict], None] | None = None,
+                 batch_writer: Callable[[dict], dict] | None = None,
                  beta: float = acq.BETA_UCB,
                  metrics_allowed: frozenset[str] | None = None):
         self.bundle = bundle
@@ -74,6 +75,11 @@ class ActiveLearningService:
         # 加载），objective.metric 超出装配集即拒——否则不同指标会拿到
         # 同一份预测（provenance 混淆）。None = 不限（服务层单测用假端口）。
         self.metrics_allowed = metrics_allowed
+        # 批次落表端口（R3.13）：成功推荐写 recommendation 行（001 + 006
+        # batch_code）。None = 不落表（批次只在进程内）——生产装配路径
+        # （assemble_service/main）必配 pg_batch_writer；服务层单测可注入
+        # 捕获替身。落表先于事件广播（先持久化后广播，outbox 精神）。
+        self.batch_writer = batch_writer
         if emit is None:
             self._published: list[tuple[str, dict]] = []
             self.emit = self._collect
@@ -238,6 +244,24 @@ class ActiveLearningService:
                               "候选池去冗余后为空（min_distance 过大或池过小）",
                               retryable=False)
         self._batches[batch_id]["result"] = result
+        # R3.13 批次落表：先持久化后广播（outbox 精神）。落表失败 = 批次
+        # 失败（retryable）——契约批次标识不入库的批次不允许对外发布，
+        # 否则 experiment-svc 无法按 code 解析采纳（批次语义悬空）。
+        if self.batch_writer is not None:
+            try:
+                self.batch_writer({
+                    "batch_code": batch_id,
+                    "candidates": candidates,
+                    "scores": {c["candidate_id"]: c["expected_gain"]
+                               for c in candidates},
+                    "model_version": self.bundle.model_version,
+                    "pool_ref": body["candidate_pool_ref"],
+                    # 契约 provenance 口径（SNP code）；writer 内解析行 uuid FK
+                    "dataset_snapshot_id": self.bundle.dataset_snapshot_id,
+                })
+            except Exception as exc:              # noqa: BLE001
+                return self._fail(batch_id, task,
+                                  f"推荐批次落表失败：{exc}", retryable=True)
         task.update(status="succeeded", finished_at=_now(), progress=1.0,
                     result_ref=f"recommendation:{batch_id}")
         # 发布 RecommendationIssued（payload 用特征向量口径，运行时契约门禁）
@@ -452,7 +476,8 @@ def make_server(service: ActiveLearningService, *, host: str = "127.0.0.1",
 
 
 def assemble_service(store, model_version: str, metric: str, *,
-                     event_consumers: tuple = ()) -> ActiveLearningService:
+                     event_consumers: tuple = (),
+                     project_id: str | None = None) -> ActiveLearningService:
     """从真库装配 active-learning-svc（R3.10 接真；main 与单测共用）。
 
     * ``bundle`` —— model_registry 行真实构造（version / feature_set_version /
@@ -474,13 +499,18 @@ def assemble_service(store, model_version: str, metric: str, *,
         model_version=model_version,
         feature_set_version=_feature_set_version_of(store,
                                                     row["feature_set_id"]),
-        dataset_snapshot_id=row["dataset_snapshot_id"],
+        # 契约 provenance 口径：dataset_snapshot_id 走 SNP pattern code；
+        # 注册行存的是 uuid 外键（R3.13 口径分流），此处反查。
+        dataset_snapshot_id=_snapshot_code_of(store,
+                                              row["dataset_snapshot_id"]),
         registry_id=row["id"],
         metrics={})
     return ActiveLearningService(
         bundle, surrogate=surrogate,
         pool_reader=DbPoolReader(store),
         emit=pg_event_sink(store, consumers=event_consumers),
+        batch_writer=(pg_batch_writer(store, project_id=project_id)
+                      if project_id else None),
         metrics_allowed=frozenset({metric}))
 
 
@@ -499,6 +529,61 @@ def _feature_set_version_of(store, feature_set_id: str) -> str:
     return rows[0]["version"]
 
 
+def _snapshot_code_of(store, snapshot_id: str) -> str:
+    """dataset_snapshot uuid 外键 → SNP pattern code（契约 provenance 口径）。
+
+    注册行存 uuid 外键（R3.13 口径分流：行 FK 用 uuid、契约字段用 code），
+    provenance 红线不容猜测——快照行缺失即 ConfigurationError。
+    """
+    from .surrogate import ConfigurationError
+    rows = store.where("dataset_snapshot", id=snapshot_id)
+    if not rows:
+        raise ConfigurationError(
+            f"dataset_snapshot/{snapshot_id} 不存在——provenance 缺"
+            " dataset_snapshot_id（SNP 口径），拒绝装配")
+    return rows[0]["code"]
+
+
+def pg_batch_writer(store, *, project_id: str,
+                    constraint_set_version: str = "rules:default") \
+        -> Callable[[dict], dict]:
+    """推荐批次落表装配器（R3.13）：recommendation 行写入 001 + 006。
+
+    * ``batch_code`` = 契约批次标识（RB-YYYYMMDD-xxxxxxxx，006 补列，
+      UNIQUE (tenant_id, batch_code)——experiment-svc 按 code 解析采纳）；
+    * ``batch_id`` = 候选池 doe_design 行 uuid（001 FK → doe_design；
+      pool_ref ``doe:{code}`` 解析）；
+    * ``input_snapshot_id`` = dataset_snapshot uuid 外键（001 FK 口径；
+      契约 provenance 仍走 SNP code——口径分流见 _snapshot_code_of）；
+    * ``candidates_json`` / ``scores_json`` = 契约候选 + expected_gain 映射；
+    * state 默认 'proposed'，采纳回写归 experiment-svc（decided_by/decided_at）。
+    """
+    def write(rec: dict) -> dict:
+        pool_ref = rec.get("pool_ref") or ""
+        batch_uuid = None
+        if pool_ref.startswith("doe:"):
+            rows = store.where("doe_design",
+                               code=pool_ref.split(":", 1)[1])
+            batch_uuid = rows[0]["id"] if rows else None
+        snap_rows = store.where("dataset_snapshot",
+                                code=rec["dataset_snapshot_id"])
+        if not snap_rows:
+            raise ValueError(
+                f"dataset_snapshot code={rec['dataset_snapshot_id']!r} "
+                "不存在——批次 input_snapshot_id 无法落 uuid 外键")
+        return store.insert("recommendation", {
+            "project_id": project_id,
+            "batch_id": batch_uuid,
+            "batch_code": rec["batch_code"],
+            "candidates_json": rec["candidates"],
+            "scores_json": rec["scores"],
+            "model_version": rec["model_version"],
+            "constraint_set_version": constraint_set_version,
+            "input_snapshot_id": snap_rows[0]["id"],
+        })
+    return write
+
+
 def main() -> int:                            # pragma: no cover - 手工入口
     import argparse
     import os
@@ -508,6 +593,8 @@ def main() -> int:                            # pragma: no cover - 手工入口
     parser = argparse.ArgumentParser(description="active-learning-svc")
     parser.add_argument("--dsn", default=os.environ.get("DATABASE_URL", ""))
     parser.add_argument("--tenant", default="T-0001")
+    parser.add_argument("--project", default="P-0001",
+                        help="批次落表归属项目 code（recommendation.project_id）")
     parser.add_argument("--model-version", required=True,
                         help="M-vX.Y.Z：model_registry 中可上服务的版本")
     parser.add_argument("--metric", required=True,
@@ -520,10 +607,12 @@ def main() -> int:                            # pragma: no cover - 手工入口
               flush=True)
         return 2
     store = PostgresStore.connect(args.dsn, tenant_code=args.tenant)
-    # 事件总线接线：emit -> domain_event（契约门禁在 emit 内）-> 血缘成边
+    # 事件总线接线：emit -> domain_event（契约门禁在 emit 内）-> 血缘成边；
+    # 批次落表接线：recommendation 行（001 + 006 batch_code，R3.13）
     svc = assemble_service(
         store, args.model_version, args.metric,
-        event_consumers=(LineageWriter(store).consume,))
+        event_consumers=(LineageWriter(store).consume,),
+        project_id=store.resolve_master("project", args.project))
     srv = make_server(svc, host=args.host, port=args.port)
     print(f"active-learning-svc listening on {args.host}:{args.port} "
           f"(model={args.model_version}, metric={args.metric})", flush=True)

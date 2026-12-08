@@ -62,10 +62,11 @@ class FakeStore:
         unknown = set(row) - set(spec.columns)
         if unknown:
             raise mapping.MappingError(f"{table}: 未知列 {sorted(unknown)}")
-        missing = [c for c in spec.required if row.get(c) is None]
+        missing = [c for c in spec.required
+                   if {**spec.defaults, **row}.get(c) is None]
         if missing:
             raise mapping.MappingError(f"{table}: 缺必填列 {missing}")
-        full = {"id": self._next_id(), **row}
+        full = {"id": self._next_id(), **spec.defaults, **row}
         self.tables.setdefault(table, []).append(full)
         return dict(full)
 
@@ -236,6 +237,41 @@ class TestCreate(unittest.TestCase):
         exp = store.get("experiment", view["experiment_id"])
         self.assertEqual(exp["priority"], "high")
         self.assertEqual(exp["recommendation_id"], rec_id)
+
+    def test_create_resolves_batch_code_and_accepts(self):
+        """R3.13 批次语义对齐：契约批次标识 → recommendation uuid，采纳回写。"""
+        store, svc = make_service()
+        snap_id = uuid4(901)
+        store.insert("recommendation", {
+            "project_id": PROJECT_ID, "batch_code": "RB-20261207-000000ab",
+            "candidates_json": [], "scores_json": {},
+            "model_version": "M-v1.0.0",
+            "constraint_set_version": "rules:default",
+            "input_snapshot_id": snap_id})
+        _, view = svc.create_experiment({
+            "formula_version_id": FV_ID,
+            "recommendation_batch_id": "RB-20261207-000000ab"})
+        exp = store.get("experiment", view["experiment_id"])
+        rec = store.where("recommendation",
+                          batch_code="RB-20261207-000000ab")[0]
+        self.assertEqual(exp["recommendation_id"], rec["id"])
+        self.assertEqual(rec["state"], "accepted")
+        self.assertEqual(rec["decided_by"], svc.actor)
+        self.assertIsNotNone(rec["decided_at"])
+
+    def test_create_unknown_batch_code_rejected(self):
+        store, svc = make_service()
+        with self.assertRaises(MasterDataNotFound):
+            svc.create_experiment({
+                "formula_version_id": FV_ID,
+                "recommendation_batch_id": "RB-20261207-ffffffff"})
+
+    def test_create_bad_batch_id_format_rejected(self):
+        store, svc = make_service()
+        with self.assertRaises(ValueError):
+            svc.create_experiment({
+                "formula_version_id": FV_ID,
+                "recommendation_batch_id": "not-a-batch"})
 
     def test_create_idempotent_replay(self):
         _, svc = make_service()

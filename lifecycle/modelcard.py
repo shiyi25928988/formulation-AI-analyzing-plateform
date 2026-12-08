@@ -101,6 +101,7 @@ def render_model_card(lp, *, version: str | None = None,
     # ---- §1 标识与三元组 ---------------------------------------------------
     snap_rows = store.where("dataset_snapshot", id=row["dataset_snapshot_id"])
     snap = snap_rows[0] if snap_rows else {}
+    snap_scope = snap.get("scope_json") or {}   # R3.13：元数据在 scope_json
     seed = getattr(lp.pipe, "seed", None)
     repro_note = ("同代码+同快照+同种子重训 RMSE 相对差异 "
                   f"{mj.get('gate', {}).get('g1_rel_diff', 'n/a')}（G1 实测）")
@@ -173,7 +174,7 @@ def render_model_card(lp, *, version: str | None = None,
 ## 1. 标识与三元组
 - 模型版本：{version}（artifact：{row['artifact_ref']}，校验和 {artifact_checksum}）
 - 特征集：{gm.get('feature_set_version', 'n/a')}（定义哈希 {gm.get('feature_fingerprint', 'n/a')}，B07 注册）
-- 数据快照：{row['dataset_snapshot_id']}（label={snap.get('label', 'n/a')}，n_rows={snap.get('n_rows', 'n/a')}，冻结时间 {snap.get('created_at', 'n/a')}）
+- 数据快照：{row['dataset_snapshot_id']}（label={snap_scope.get('label', 'n/a')}，n_rows={snap.get('row_count', 'n/a')}，冻结时间 {snap.get('created_at', 'n/a')}）
 - 训练环境：seed={seed}，随机性声明：{repro_note}
 
 ## 2. 训练数据声明

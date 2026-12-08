@@ -15,12 +15,13 @@ import threading
 import unittest
 import urllib.request
 import urllib.error
+import uuid
 from http.server import ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from web.demo_stack import (                         # noqa: E402
-    MODEL_VERSION, build_demo_stack,
+    MODEL_VERSION, PROJECT_CODE, build_demo_stack,
 )
 from web.serve import build_handler                  # noqa: E402
 
@@ -196,6 +197,41 @@ class TestProxyFiveLinks(_Stack):
         # 剔除三分类披露（§16.3）
         self.assertIn("rejected", front)
 
+    def test_pg_validated_tables_enforced(self):
+        """R3.13：DemoStore 对登记表强制 pg 写侧校验——坏列 demo 即暴露。"""
+        from datahub.mapping import MappingError
+        with self.assertRaises(MappingError):
+            self.store.insert("dataset_snapshot", {
+                "code": "SNP-20261207-badbad01", "scope_json": {},
+                "storage_ref": "minio://x.json", "row_count": 0,
+                "content_hash": "sha256:" + "0" * 64,
+                "created_by": "t", "label": "骨架替身列，真库写不进"})
+
+    def test_recommendation_row_landed(self):
+        """R3.13 批次落表：recommend 经 pg_batch_writer 落 recommendation 行
+        （batch_code = 契约批次标识，input_snapshot_id = uuid 外键）。"""
+        import re as _re
+        status, task = self.stack["active_learning"].recommend({
+            "batch_size": 2, "candidate_pool_ref": "doe:DEMO-POOL",
+            "model_version": MODEL_VERSION,
+            "objective": {"metric": "tg_like", "target_min": 95.0},
+            "strategy": "active_ucb"})
+        self.assertEqual(task["status"], "succeeded", task.get("failure"))
+        bid = task["result_ref"].split(":", 1)[1]
+        rows = self.store.where("recommendation", batch_code=bid)
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual(row["model_version"], MODEL_VERSION)
+        self.assertEqual(row["state"], "proposed")
+        self.assertEqual(len(row["candidates_json"]), 2)
+        uuid.UUID(row["input_snapshot_id"])            # uuid FK 形态
+        snap = self.store.where("dataset_snapshot",
+                                id=row["input_snapshot_id"])
+        self.assertEqual(len(snap), 1)
+        self.assertRegex(snap[0]["code"], _re.compile(r"^SNP-\d{8}-"))
+        self.assertEqual(row["project_id"],
+                         self.store.resolve_master("project", PROJECT_CODE))
+
     def test_recommend_to_experiment_closed_loop(self):
         """推荐 → 采纳 → 九态到 ACCEPTED（传输面全链路）。"""
         status, task = self.call("active_learning", "/recommend", {
@@ -214,11 +250,22 @@ class TestProxyFiveLinks(_Stack):
         for c in batch["candidates"]:
             self.assertIn("ood_level", c)
         fv_id = batch["candidates"][0]["candidate_id"]
-        status, exp = self.call("experiment", "/experiments",
-                                {"formula_version_id": fv_id})
+        # R3.13 批次语义对齐：按契约批次标识采纳（experiment 内解析
+        # recommendation uuid 并回写 accepted / decided_by / decided_at）
+        status, exp = self.call("experiment", "/experiments", {
+            "formula_version_id": fv_id,
+            "recommendation_batch_id": bid})
         self.assertEqual(status, 201)
         eid = exp["experiment_id"]
         self.assertEqual(exp["state"], "RECOMMENDED")
+        rec_rows = self.store.where("recommendation", batch_code=bid)
+        self.assertEqual(len(rec_rows), 1)
+        self.assertEqual(rec_rows[0]["state"], "accepted")
+        self.assertTrue(rec_rows[0]["decided_by"])       # 决定人留痕
+        self.assertTrue(rec_rows[0]["decided_at"])
+        # experiment.recommendation_id 落 uuid FK（视图层不暴露，查行）
+        exp_row = self.store.get("experiment", eid)
+        self.assertEqual(exp_row["recommendation_id"], rec_rows[0]["id"])
         # 九态主线（传输面逐态）
         for st in ("REVIEWED", "SCHEDULED", "IN_PROGRESS"):
             status, exp = self.call(

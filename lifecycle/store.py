@@ -100,7 +100,8 @@ class ModelLifecycleStore:
     def register(self, *, model_version: str, model_type: str,
                  artifact_payload: dict, feature_set_version: str,
                  feature_set_id: str, dataset_snapshot_id: str,
-                 gate_report: dict, metrics: dict) -> dict | None:
+                 gate_report: dict, metrics: dict,
+                 dataset_snapshot_code: str | None = None) -> dict | None:
         """T0：（表外）→ registered。R3.11 真工件 + 真 DDL 列口径。
 
         G0–G5 全过（``gate_report["passed"] is True``）才：
@@ -114,8 +115,9 @@ class ModelLifecycleStore:
         并返回 None（证据已在 gate_report，模型卡留痕由上层负责）。
         重复注册同一 model_version 拒绝（409 同径）。
 
-        事件 payload 保持契约字段名（model_version / feature_set_version…），
-        行列名走 DDL——事件口径与存储口径各自对齐各自的权威。
+        事件 payload 保持契约字段名（model_version / feature_set_version…
+        / dataset_snapshot_id = SNP pattern code，R3.13 口径分流），行列名
+        走 DDL uuid 外键——事件口径与存储口径各自对齐各自的权威。
         """
         if self.get_by_version(model_version) is not None:
             raise IllegalTransitionError(
@@ -150,7 +152,9 @@ class ModelLifecycleStore:
             "model_version": model_version,
             "model_version_of": model_type,
             "feature_set_version": feature_set_version,
-            "dataset_snapshot_id": dataset_snapshot_id,
+            # 契约口径：SNP pattern code；uuid 外键只进行（R3.13 口径分流）
+            "dataset_snapshot_id": dataset_snapshot_code
+            or dataset_snapshot_id,
             "gate_report": gate_report,
         }, aggregate_id=model_version)
         return row

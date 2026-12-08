@@ -251,8 +251,11 @@ class TestSkeletonIntegration(unittest.TestCase):
         imp = pipe.step1_import([good_row("C-001"), bad_row("TEMP")])
         pipe.step2_snapshot("b05")
         snap = store.where("dataset_snapshot")[0]
-        self.assertEqual(snap["qc_rule_set_version"], imp["rule_set_version"])
-        self.assertEqual(snap["qc_report_ref"], "IMP-3")
+        # R3.13 真 DDL 口径：QC 冻结元数据在 scope_json（001 列集无顶列）
+        scope = snap["scope_json"]
+        self.assertEqual(scope["qc_rule_set_version"],
+                         imp["rule_set_version"])
+        self.assertEqual(scope["qc_report_ref"], "IMP-3")
         self.assertEqual(len(store.where("qc_reject")), 1)
 
     def test_step1_result_carries_qc_report(self):
