@@ -5,6 +5,31 @@
 
 ---
 
+## [R3.13 · 真库写侧接线：uuid FK 图谱 + recommendation 批次落表] · 2026-12-08
+
+**主矛盾**：注册三表（model_registry / feature_set / dataset_snapshot）行口径虽已对齐真 DDL（R3.11），但快照/特征集行主键仍是骨架可读前缀、注册行 FK 无 uuid 图谱语义；推荐批次只有进程内任务态，契约批次标识（RB-YYYYMMDD-xxxxxxxx）无处可放——experiment 采纳无法反查批次，「批次语义悬空」。本切片把 uuid FK 图谱与批次落表接真。
+
+### 新增
+
+- **migration 006 `recommendation.batch_code`**（补列 + UNIQUE(tenant_id, batch_code) + down + P 组断言 7 条 × 2 轮）：契约批次标识在 001 无处可放——同类缺口**第四次**出现（事件信封 003 / expression 003 / priority 004 / 本列 006）；采纳回写（accepted / decided_by / decided_at）由 experiment-svc 执行，recommendation 非 append-only；run_verify.sh 已接线 006（up → P 断言 → down → 二次 up → 二次 P）
+- **批次落表端口**（`active_learning/service.py`）：`batch_writer` 注入端口 + `pg_batch_writer` 装配器——成功推荐先持久化后广播（outbox 精神），落 recommendation 行（batch_code 契约标识 / batch_id=候选池 doe uuid FK / input_snapshot_id=快照 uuid FK / candidates_json + scores_json）；落表失败 = 批次失败 retryable（契约批次标识不入库的批次不允许对外发布）；`assemble_service(project_id=)` 接线，main() `--project` 装配
+- **experiment 采纳双口径**：`recommendation_batch_id` 契约批次标识（RB- pattern）按 006 batch_code 解析 uuid 落 `experiment.recommendation_id`（uuid FK），采纳即回写批次 state='accepted'/decided_by/decided_at；uuid 直存仍兼容（一期过渡）
+- **DemoStore 对齐 pg 写侧**：登记表（dataset_snapshot / feature_set / model_registry / model_artifact / recommendation）强制走 `mapping.build_insert` 校验（列集 ⊆ DDL、必填齐备）+ spec.defaults 落表——「内存行能写、真库写不进」的错位在 demo 即暴露，而非上线时
+
+### 口径分流（R3.13 立场：行 FK 用 uuid，契约字段用 code）
+
+- **快照行主键 uuid**（SkeletonStore ID_FACTORIES：dataset_snapshot / feature_set → uuid），契约标识 SNP pattern 落 `code` 列；skeleton step2 快照写真 DDL 口径（code / scope_json 承载 label+行清单+QC 冻结 / storage_ref / row_count / content_hash / created_by），骨架顶列替身消除
+- **注册行 FK uuid**：`model_registry.feature_set_id` / `dataset_snapshot_id` 解析到真实行主键（`snapshot_uuid_of` helper，快照缺失拒绝入册）；事件与 provenance 继续走 code——`ModelRegistered` payload 的 dataset_snapshot_id 保持 SNP pattern（契约守护测试逮住首版 uuid 违规后修正），register 增 `dataset_snapshot_code` 事件口径参数
+- **prediction/AL provenance 口径**：`assemble_service` bundle 的 dataset_snapshot_id 反查 SNP code（`_snapshot_code_of`，快照行缺失拒绝装配——provenance 红线不容猜测）
+
+### 测试
+
+- **441 → 453**（+12：skeleton 27、lifecycle 45、experiment 44、active_learning 57、web 17）；CI `--expect` 同步 453；契约校验 PASS、红线扫描通过
+- 新钉：批次落表端口（成功/失败 retryable/缺省跳过 + pg_batch_writer 真行形状）、批次 code 解析与采纳回写（存在/不存在/非法格式/uuid 兼容）、快照真 DDL 口径、注册行 uuid FK 图谱、DemoStore 坏列拒绝、web 闭环按批次 code 采纳
+- 迁移实机验证：本机无 PG16 镜像（网络代理拒 docker.io）——由 CI `migrations` job 守护（run_verify.sh 已接线 006 两轮）
+
+---
+
 ## [R3.12 · B08 前端启动：配方工作台 / Pareto 图 / 实验台，五链路一起接] · 2026-12-07
 
 **主矛盾**：工程师用不上——五个可运行服务没有页面，推荐无法被实际采纳。本切片交付 B08 页面原型并把五条链路全部接通。

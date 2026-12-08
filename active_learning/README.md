@@ -79,6 +79,9 @@ MinIO 接通后替换 `RegistrySurrogate` 的 ref 解析层，接口不变。
 
 - ~~`emit` 事件汇~~ **R3.9 已接**：`pg_event_sink` 落 `domain_event`
 - ~~`surrogate` / `pool_reader`~~ **R3.10 已接**：`RegistrySurrogate` / `DbPoolReader`
+- ~~推荐批次落表~~ **R3.13 已接**：`batch_writer` 端口 + `pg_batch_writer`
+  落 recommendation 行（001 + 006 batch_code；先持久化后广播；采纳回写归
+  experiment-svc）
 - 剩余替身：MinIO 工件外移（现 `db://` 落 model_artifact 表）；幂等跨实例
-  共享；推荐批次落表（001 有 `recommendation` 表但候选池/批次语义待对齐）；事件
-  投递 outbox 化（现落库后同事务同步消费）
+  共享；事件投递 outbox 化（批次落表已按「先持久化后广播」走半程；现 emit
+  落库后同事务同步消费）

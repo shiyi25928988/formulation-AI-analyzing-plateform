@@ -1,7 +1,7 @@
 # 交接 TODO（2026-11-25 · 切换工作电脑）
 
 > 本文件为跨机器交接快照。新环境 clone 本仓库后，以本文档 + `ITERATION_BACKLOG.md` §5（迭代记录）+ `R2-ACCEPTANCE-SUMMARY.md` §6（保留项）为权威进度源，无需其他会话上下文。
-> **当前 HEAD**：`4480a7f`（R3.12 交付：代码 `7386371` + 文档同步 `14954a8` + 回填 `4480a7f`）。每完成一项，请更新本文档勾选状态并按惯例提交。
+> **当前 HEAD**：R3.13 交付（见 git log / ITERATION_BACKLOG §5 R3.13 行）。每完成一项，请更新本文档勾选状态并按惯例提交。
 
 ## 环境基线（新电脑需重建）
 
@@ -10,27 +10,27 @@
 - Git（`.gitattributes` 已统一 LF，Windows 下无需额外配置）
 - 可选：Docker（跑 `db/migrations/verify/run_verify.sh` 用；CI 已内嵌 PG 16）
 
-## 测试基线（2026-12-07 复跑十三套件 441 项全过）
+## 测试基线（2026-12-08 复跑十三套件 453 项全过）
 
 | 套件 | 数量 | 运行方式（注意目录差异） |
 |---|---|---|
-| lifecycle | 44 | 仓库根：`python -m unittest discover -s lifecycle -q` |
-| skeleton | 25 | 仓库根：`python -m unittest discover -s skeleton -q` |
+| lifecycle | 45 | 仓库根：`python -m unittest discover -s lifecycle -q` |
+| skeleton | 27 | 仓库根：`python -m unittest discover -s skeleton -q` |
 | canary | 16 | **必须在 `canary/` 目录内**：`python -m unittest test_canary -q` |
 | features | 13 | 仓库根：`python -m unittest discover -s features -q` |
 | replay | 10 | 仓库根：`python -m unittest discover -s tests/replay -q`（若 discover 失败则进目录直跑 `test_replay`） |
 | contracts | 18 | **必须在 `packages/contracts/tools/` 目录内**：`python -m unittest test_contracts -q`；校验器：`python tools/validate.py`（同目录） |
 | ingest | 29 | 仓库根：`python -m unittest discover -s ingest -q` |
 | datahub | 97 | 仓库根：`python -m unittest discover -s datahub -q`（57 基础 + 40 血缘） |
-| experiment | 41 | 仓库根：`python -m unittest discover -s experiment -q` |
+| experiment | 44 | 仓库根：`python -m unittest discover -s experiment -q` |
 | prediction | 44 | 仓库根：`python -m unittest discover -s prediction -q` |
 | optimization | 36 | 仓库根：`python -m unittest discover -s optimization -q` |
-| active_learning | 53 | 仓库根：`python -m unittest discover -s active_learning -q`（27 服务层 + 10 HTTP/事件总线 + 16 surrogate/pool 接真） |
-| web | 15 | 仓库根：`python -m unittest discover -s web -q`（demo 装配 + 反代契约 + 降级语义） |
+| active_learning | 57 | 仓库根：`python -m unittest discover -s active_learning -q`（27 服务层 + 10 HTTP/事件总线 + 16 surrogate/pool 接真 + 4 批次落表） |
+| web | 17 | 仓库根：`python -m unittest discover -s web -q`（demo 装配 + 反代契约 + 降级语义） |
 
-**一键复跑全部**：`python .github/scripts/run_suites.py --expect 441`
+**一键复跑全部**：`python .github/scripts/run_suites.py --expect 453`
 （目录差异已固化在脚本里，不必再手工切目录）
-**迁移执行验证**：`bash db/migrations/verify/run_verify.sh`（需 Docker 或 `DATABASE_URL`；001–005 断言组 A–O 共 77 条 × 2 轮）
+**迁移执行验证**：`bash db/migrations/verify/run_verify.sh`（需 Docker 或 `DATABASE_URL`；001–006 断言组 A–P 共 84 条 × 2 轮）
 **前端演示**：`python web/serve.py`（默认 9090，五服务进程内拉起；端口被系统保留时逐个 `--experiment-port 18081` 等覆盖）
 
 ## TODO
@@ -286,11 +286,14 @@ demo 存储是内存替身但门禁不弱化；UI 渲染细节人工验收，单
 > 汇集散落在 §5–§16 各轮「遗留替身」与 ITERATION_BACKLOG §6 的全部未完成项，
 > 按优先序分四类。此处为唯一待办清单，完成一项即在此勾选并回填出处轮次。
 
-#### 17.1 下一轮接续（R3.13 候选，按推荐优先序）
+#### 17.1 下一轮接续（R3.14 候选，按推荐优先序）
 
-- [ ] **真库写侧接线**：model_registry / feature_set / dataset_snapshot 的 uuid FK
-  图谱落 pg（R3.11 列口径已就位）；recommendation 批次语义对齐落表（001 已有表，
-  DbPoolReader/DbPool 已是读侧口径）——demo 栈 DemoStore 对齐 pg 后即生产可部署
+- [x] **真库写侧接线**（已交付，2026-12-08，R3.13）：migration 006 补
+  recommendation.batch_code（契约批次标识第四次无处可放）+ 批次落表端口
+  pg_batch_writer（先持久化后广播）+ experiment 按 code 解析采纳并回写 accepted；
+  快照/特征集行主键 uuid 化，注册行 FK 解析真实 uuid（snapshot_uuid_of），
+  事件/provenance 保持契约 pattern code（口径分流）；DemoStore 登记表强制
+  mapping 写侧校验（坏列 demo 即暴露）
 - [ ] **约束库 T0 重建落表**：`doe_design.params_json.candidates` 写入端（补全候选池
   生产侧，与 DbPoolReader 读侧对齐；现 demo 栈由装配器代写）
 - [ ] **B08 后续**：配方工作台表单对接真实导入 CSV（现 demo 固定合成批次）；

@@ -114,3 +114,24 @@ JSON 的 sha256），`artifact_ref` 以 `db://model_artifact/<model_version>`
 4. **验证断言的教训**：append-only 表**没有清理段**——superuser 也被
    `reject_mutation` 拦截，DELETE 夹具行会直接报错；跨轮由 down 005 整表
    重建保证无残留（断言组 M/N/O 共 13 条 × 2 轮全绿）。
+
+## 006_recommendation_batch_code.sql（R3.13）
+
+**背景**：active-learning-svc 推荐批次的契约标识 `recommendation_batch_id`
+（RB-YYYYMMDD-xxxxxxxx）在 001 的 recommendation 表无处可放——契约字段缺列的
+第四次出现（事件信封 / quality_rule.expression 003、experiment.priority 004、
+本列 006）。
+
+**设计要点**：
+1. **batch_code 补列 + UNIQUE (tenant_id, batch_code)**：批次可反查，
+   experiment-svc 采纳时按 code 解析 recommendation uuid 落
+   `experiment.recommendation_id`（uuid FK），批次语义就此对齐；
+2. **采纳回写归 experiment-svc**：state → accepted + decided_by/decided_at
+   在消费推荐时执行（recommendation 非 append-only，state 枚举沿 001）；
+3. **权限零变更**：列继承表既有授权——`ALTER DEFAULT PRIVILEGES` 只影响新表
+   （005 教训），补列无需额外 REVOKE/GRANT；P8 断言补列后 FORCE RLS 保持；
+4. **断言组 P（7 条 × 2 轮）**：列存在且 NOT NULL、唯一索引在位、契约批次
+   标识可落库且 state 默认 proposed、同租户重发被拒、跨租户同 code 合法
+   （per-tenant 唯一语义）、采纳回写、RLS 不弱化。dataset_snapshot 为
+   append-only——夹具用 `ON CONFLICT DO NOTHING`（DO UPDATE 会被
+   reject_mutation 拦，005 教训），recommendation/doe_design 测试行按前缀清理。

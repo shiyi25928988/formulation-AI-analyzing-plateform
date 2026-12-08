@@ -104,26 +104,29 @@
 | R3.11 | 2026-12-07 | 训练侧落工件：注册链路接 save_artifact + 替身列口径对齐真 DDL | **T0 注册即落工件**——`register` 签名改 `artifact_payload`/`feature_set_id`/`metrics`，门禁全过先 `save_artifact` 落 model_artifact（append-only）再入册 `artifact_ref = db://model_artifact/<version>`，**门禁失败不落工件**（append-only 无孤儿）；注册行真 DDL 列口径（version/stage/artifact_ref/feature_set_id/dataset_snapshot_id/metrics_json，门禁报告移入 `metrics_json.gate_report` §5.5 口径），替身列 model_version/model_stage/artifact_uri/artifact_checksum/feature_fingerprint/gate_report 全消除，「列名 ⊆ mapping 规格」断言机械钉住——**保留项 5 的 model_registry 部分收口**；T1 守卫①升级 `load_artifact` checksum 复算（真校验防静默损坏）+ ref 协议核对、守卫②走 feature_set.`definition_hash`；**训练实现接真**：BaggedEnsemble（回放替身）→ TreeEnsemble（生产实现，同 seed 同输入逐位一致已钉住）——skeleton `_fit_one` 与 gates G1 复现同换，训练产物即可序列化，回放世界模型不动；feature_set 行真 DDL 口径（definition_hash/generator_version）；skeleton 内存镜像 APPEND_ONLY 补 model_artifact（005 触发器镜像）；事件 payload 保持契约字段名、行列名走 DDL——事件与存储各自对齐各自的权威；`artifact_fingerprint` 指纹替身函数删除（checksum 单一来源 = 规范化 JSON sha256）；闭环测试钉住「训练落工件 → RegistrySurrogate 加载 → 逐位复现预测」——训练侧与推理侧同一条工件链路；424→426 项（lifecycle 41→44），CI `--expect` 426 | `145da0e`、`c1d751b` |
 | R3.12 | 2026-12-07 | B08 前端启动：配方工作台 / Pareto 图 / 实验台，五链路一起接 | `web/` 三件——静态 SPA（vanilla JS 零框架零构建：四页签配方工作台/Pareto/推荐·实验/数据面）+ `serve.py` 标准库静态托管 + `/api/{svc}` 反代（原样转发不吞契约；前端显式带 X-Tenant-Id/Idempotency-Key）+ `demo_stack.py` demo 装配器（DemoStore=SkeletonStore+uuid 主键+resolve_master+信封 emit，单一存储驱动五个生产服务层原样运行；训练走 R3.11 工件链路，推荐/优化/预测消费同一注册版本；doe:DEMO-POOL 候选池落表）；§16.3 降级提示全落地——五服务健康灯 8s 轮询 + 降级横幅、severe OOD 红色拒答卡、calibrated=false 显式标注、解释 deferred 提示、Pareto 剔除三分类披露、推荐 severe 披露而非剔除；**推荐 → 一键采纳 → 九态流转闭环可点**；接线实测修复：optimization main() predictions→metrics 形状错位（全部候选误判 severe 的真 bug，`prediction_response_to_metrics` 单一适配函数）、get_front 补 rejected/evaluations 披露、端口默认值冲突与 prediction-url 错位（8081→8082，optimization 默认端口 8083）；426→441 项（web 套件 15 项，CI 十三套件 --expect 441） | `7386371`、`14954a8` |
 
+| R3.13 | 2026-12-08 | 真库写侧接线：uuid FK 图谱 + recommendation 批次落表 | migration 006 `recommendation.batch_code`（补列 + UNIQUE(tenant_id, batch_code) + down + P 组 7 条断言 × 2 轮；契约批次标识第四次无处可放——事件信封/expression/priority 后第四次）；批次落表端口 `batch_writer` + `pg_batch_writer`（成功推荐先持久化后广播——outbox 精神；落表失败 = 批次失败 retryable；batch_id=doe uuid FK / input_snapshot_id=快照 uuid FK）；experiment 采纳双口径（RB- pattern 按 batch_code 解析 uuid 落 `recommendation_id` + 回写 accepted/decided_by/decided_at；uuid 直存兼容）；**口径分流**：快照/特征集行主键 uuid 化（SkeletonStore ID_FACTORIES）、skeleton step2 快照真 DDL 口径（code=SNP pattern、骨架元数据进 scope_json）、注册行 FK 解析真实 uuid（`snapshot_uuid_of`，缺失拒入册）、事件/provenance 保持契约 pattern code（`ModelRegistered` payload 首版 uuid 违规被契约守护测试逮住后修正，register 增 `dataset_snapshot_code`）；DemoStore 登记表强制 mapping 写侧校验 + spec.defaults（坏列 demo 即暴露）；441→453 项（skeleton 27/lifecycle 45/experiment 44/AL 57/web 17，CI --expect 453）；迁移实机验证本机无 PG16 镜像（网络代理拒 docker.io），由 CI migrations job 守护 | 本轮提交号见 git log |
+
 ---
 
-## 6. 下一轮（R3.13）建议
+## 6. 下一轮（R3.14）建议
 
-> R3 首轮 B05、R3.1–R3.2 保留项、R3.3–R3.12（data-hub-svc / experiment-svc /
+> R3 首轮 B05、R3.1–R3.2 保留项、R3.3–R3.13（data-hub-svc / experiment-svc /
 > prediction-svc / lineage_edge / optimization-svc / active-learning-svc 服务层 /
-> HTTP 层与事件总线 / surrogate·pool 接真 / 训练侧落工件 / **B08 前端启动**）
-> 均已交付（见 §5 迭代记录）；R2 验收汇总见 `docs/architecture/R2-ACCEPTANCE-SUMMARY.md` §7。
+> HTTP 层与事件总线 / surrogate·pool 接真 / 训练侧落工件 / **B08 前端启动** /
+> **真库写侧接线**）均已交付（见 §5 迭代记录）；R2 验收汇总见
+> `docs/architecture/R2-ACCEPTANCE-SUMMARY.md` §7。
 
-**已完成**：B05；B08 前端启动（页面原型：配方工作台 / Pareto 图 / 实验台 +
-数据面，五链路经反代全部可接，推荐 → 一键采纳 → 九态闭环可点，§16.3 降级
-提示全落地）；保留项 1/2/3/4/6 闭环 + 保留项 5 的 model_registry / feature_set
-列口径收口（R3.11）；可运行服务 5/9 + web 原型。接线实测修复 optimization
-main() 形状错位真 bug 与 get_front 剔除披露缺失。
+**已完成**：B05；B08 前端启动；真库写侧接线（uuid FK 图谱 + 批次落表 + 采纳
+双口径 + DemoStore 对齐 pg 写侧，HANDOFF §17.1 首项勾销）；保留项 1/2/3/4/6
+闭环 + 保留项 5 的 model_registry / feature_set / dataset_snapshot 口径收口；
+可运行服务 5/9 + web 原型。
 
-**下一主矛盾**：**真库写侧接线**（model_registry / feature_set / dataset_snapshot
-uuid FK 图谱落 pg + recommendation 批次语义对齐——demo 栈 DemoStore 对齐 pg 后
-即生产可部署）；或**约束库 T0 重建落表**（`doe_design.params_json.candidates`
-写入端）；或 B08 后续（真实 CSV 导入对接 + 模型卡页面）。
-
-**其后**：B10 权限矩阵细表 + RLS 策略细表测试（P2）、B11 气隙离线包与三层回滚演练（P2）、B13 剩余的 import-linter 与 OpenAPI diff、事件投递 outbox 化。
+**下一主矛盾**：**约束库 T0 重建落表**（`doe_design.params_json.candidates`
+写入端——补全候选池生产侧，与 DbPoolReader 读侧对齐，现 demo 由装配器代写）；
+或 **B08 后续**（配方工作台对接真实导入 CSV + 模型卡页面——GET
+/models/{v}/model-card 契约已有）；或 quality_rule 工艺边界扩展（R-05 仅温度
+下限）。**其后**：B10 权限矩阵细表 + RLS 策略细表测试（P2）、B11 气隙离线包与
+三层回滚演练（P2）、B13 剩余的 import-linter 与 OpenAPI diff、事件投递
+outbox 化（AL 批次落表已按「先持久化后广播」走半程）。
 
 **R3 全程不做**：真实数据接入测试环境、多租户管理 UI、LIMS 对接、知识图谱、生成模型、GNN、私有 LLM。

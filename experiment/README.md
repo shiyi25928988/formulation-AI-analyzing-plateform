@@ -77,8 +77,10 @@ publisher 是 data-hub-svc，归 QC 侧，本服务不越界发出。
 * 质量判定：QC_PENDING → ACCEPTED/REJECTED 的判定引擎接入待 data-hub QC
   链路补齐（本切片状态机与日志已就位）；
 * 幂等键表：进程内内存（同 data-hub-svc 替身），真实实现落库跨实例共享；
-* `recommendation_batch_id` 按 recommendation 记录 uuid 直存
-  （`experiment.recommendation_id`），批次 code 解析待补；
+* `recommendation_batch_id` 双口径（R3.13 批次语义对齐）：契约批次标识
+  （RB-YYYYMMDD-xxxxxxxx，006 `recommendation.batch_code`）按 code 解析
+  recommendation uuid 落 `experiment.recommendation_id`（uuid FK），采纳即
+  回写批次 accepted/decided_by/decided_at；uuid 直存仍兼容（一期过渡）；
 * 异步/事件外发：`domain_event` 落表即事件流，无独立消息总线。
 
 ## 验收

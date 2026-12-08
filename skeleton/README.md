@@ -18,7 +18,7 @@ python skeleton/test_skeleton.py -v  # 25 项十步验收断言
 | 步骤 | 架构要求 | 骨架落点 | 依据条款 |
 |---|---|---|---|
 | 1 | 脱敏配方 CSV → 导入 + 阻断级 QC | `step1_import`（已接 B05 `ingest/` 正式引擎：规则集判定 + 三路处置 + 失败样本库 + QC 报告；快照冻结规则版本；`qc_check_row` 仅保留兼容签名） | §7.1 / B05 |
-| 2 | 版本化快照 + 单位归一 | `step2_snapshot`（快照 append-only，归一声明入元数据） | §3.5 |
+| 2 | 版本化快照 + 单位归一 | `step2_snapshot`（快照 append-only；R3.13 真 DDL 口径——行主键 uuid、契约标识 SNP pattern 走 code、骨架元数据/QC 冻结进 scope_json） | §3.5 |
 | 3 | 特征工厂固定 feature_set_version | `step3_feature_set`（清单+归一参数的稳定哈希，可复现；feature_set 行真 DDL 列口径 `definition_hash`/`generator_version`，R3.11） | §5.1 / ADR-04 |
 | 4 | 双指标训练 + conformal 校准 | `step4_train`（tg_like + lap_shear_like；split-conformal 三档 0.50/0.70/0.90；训练后走 G0–G5 门禁 + T0 注册；**R3.11 训练实现 = TreeEnsemble 生产 surrogate**，训练产物随注册落 model_artifact 工件） | §5.2 / §5.5 |
 | 5 | 单点预测：数值+区间+溯源+OOD | `step5_predict`（provenance 三元组必返；advisory 标记不直接采纳；severe 拒答无数值；预测落 append-only 日志） | §4.3 |
