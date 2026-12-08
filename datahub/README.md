@@ -26,13 +26,16 @@ store 替身。接真库的过程暴露了五类此前不可见的问题：
 | `rule_repo.py` | `quality_rule` 落表：规则集 ↔ 表行；保存时不物理删除，消失的规则置 `enabled=false`（历史快照仍可复现）；`freeze_scope()` 生成快照冻结元数据 |
 | `service.py` | 标准库 `http.server` 的三个操作，对齐 `openapi/data-hub-svc.json`；R3.6 增加两个血缘只读端点（`GET /lineage/{type}/{id}/trace`、`GET /lineage/audit/{model_version}`，与 `/healthz` 同级的契约外扩展） |
 | `lineage.py` | §7.3 血缘：事件消费式写边 + 双向 BFS 遍历 + 溯源完整率审计（R3.6） |
+| `constraint_pool.py` | T0 约束库候选池**写入端**（R3.14）：`x_to_formula` 生产反变换 / `generate_candidates` 约束边界 + blocking 规则确定性重建 / `ConstraintPoolWriter` 幂等落 `doe_design.params_json` |
 | `test_datahub.py` | 57 项：映射 / 信封 / 落表 / 假连接驱动的 pg_store / HTTP 契约层 / **骨架事件契约守护** |
 | `test_lineage.py` | 40 项：推导规则 / 幂等去重 / 双向遍历（含环安全） / 审计 / 服务接线 / 血缘 HTTP 端点 |
+| `test_constraint_pool.py` | 17 项：公式互逆 / 规则过滤 / 确定性 / 内容版本 / 幂等与冲突 / 读写对齐（R3.14） |
 
 ## 依赖方向
 
 ```
 datahub ──→ ingest（规则与 QC 单一来源）
+        ──→ prediction.featurize（纯函数：FormulaSpec → x；写入端取逆口径）
         ──→ packages/contracts/tools（只读复用校验器）
 ```
 
@@ -73,6 +76,24 @@ derived_from`，是「事件推导 + 写服务补录」的混合路径。
 **溯源完整率**（验收硬指标）：`LineageWriter.audit(model_version)` 核对 §8.4 证据链
 的模型段三边（`featurized_by` / `trained_on` / `derived_from`），缺一段即 incomplete，
 `complete` 计数即完整率分子。
+
+## T0 约束库候选池写入端（R3.14）
+
+读侧 `active_learning.surrogate.DbPoolReader` 消费 `doe:{code}` →
+`doe_design.params_json["candidates"]`；此前只有 demo 装配器直接写该行，
+本模块补生产写入端口：
+
+| 接口 | 口径 |
+|---|---|
+| `x_to_formula(x, material_ids=…)` | FS-v1.0 八维 → 契约 FormulaSpec 的严格逆；物料身份显式传入（不猜），post_cure 只接受 0/150 二值 |
+| `generate_candidates(spec, rule_set=None)` | 约束边界 + 落表 blocking 向量谓词的 LHS 分层确定性重建；uuid5 稳定 id；命中规则的剔除计数留痕；不接触 measured / test_result |
+| `ConstraintPoolWriter(store).rebuild(project_id=…, spec=…)` | 写前过 `mapping.build_insert` pg 列口径；按 code 幂等（同内容重放返回原行，异内容 `PoolConflict`）；T0 不可变 |
+
+落表元数据：`constraint_set_version`（来自 `RuleSet.version`）、内容寻址
+`pool_version`、`candidate_count`、`source_ref`、`method`。候选行字段**恰为**
+`candidate_id / x / formula`——混入 measured / value / label 即拒：「候选池由
+约束库在 T0 重建，不从结果反推」（架构 §17.2 陷阱三）在写入端机械生效。
+真 DDL 的 `params_json` 已足够承载上述字段，本轮**不新增 migration**。
 
 ## 运行
 

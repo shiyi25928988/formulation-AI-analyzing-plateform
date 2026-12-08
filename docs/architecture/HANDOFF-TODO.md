@@ -1,7 +1,7 @@
 # 交接 TODO（2026-11-25 · 切换工作电脑）
 
 > 本文件为跨机器交接快照。新环境 clone 本仓库后，以本文档 + `ITERATION_BACKLOG.md` §5（迭代记录）+ `R2-ACCEPTANCE-SUMMARY.md` §6（保留项）为权威进度源，无需其他会话上下文。
-> **当前 HEAD**：R3.13 交付（见 git log / ITERATION_BACKLOG §5 R3.13 行）。每完成一项，请更新本文档勾选状态并按惯例提交。
+> **当前 HEAD**：R3.14 交付（见 git log / ITERATION_BACKLOG §5 R3.14 行）。每完成一项，请更新本文档勾选状态并按惯例提交。
 
 ## 环境基线（新电脑需重建）
 
@@ -10,7 +10,7 @@
 - Git（`.gitattributes` 已统一 LF，Windows 下无需额外配置）
 - 可选：Docker（跑 `db/migrations/verify/run_verify.sh` 用；CI 已内嵌 PG 16）
 
-## 测试基线（2026-12-08 复跑十三套件 453 项全过）
+## 测试基线（2026-12-08 复跑十三套件 471 项全过）
 
 | 套件 | 数量 | 运行方式（注意目录差异） |
 |---|---|---|
@@ -21,14 +21,14 @@
 | replay | 10 | 仓库根：`python -m unittest discover -s tests/replay -q`（若 discover 失败则进目录直跑 `test_replay`） |
 | contracts | 18 | **必须在 `packages/contracts/tools/` 目录内**：`python -m unittest test_contracts -q`；校验器：`python tools/validate.py`（同目录） |
 | ingest | 29 | 仓库根：`python -m unittest discover -s ingest -q` |
-| datahub | 97 | 仓库根：`python -m unittest discover -s datahub -q`（57 基础 + 40 血缘） |
+| datahub | 114 | 仓库根：`python -m unittest discover -s datahub -q`（57 基础 + 40 血缘 + 17 约束池写入端） |
 | experiment | 44 | 仓库根：`python -m unittest discover -s experiment -q` |
 | prediction | 44 | 仓库根：`python -m unittest discover -s prediction -q` |
 | optimization | 36 | 仓库根：`python -m unittest discover -s optimization -q` |
 | active_learning | 57 | 仓库根：`python -m unittest discover -s active_learning -q`（27 服务层 + 10 HTTP/事件总线 + 16 surrogate/pool 接真 + 4 批次落表） |
-| web | 17 | 仓库根：`python -m unittest discover -s web -q`（demo 装配 + 反代契约 + 降级语义） |
+| web | 18 | 仓库根：`python -m unittest discover -s web -q`（demo 装配 + 反代契约 + 降级语义 + 候选池落表） |
 
-**一键复跑全部**：`python .github/scripts/run_suites.py --expect 453`
+**一键复跑全部**：`python .github/scripts/run_suites.py --expect 471`
 （目录差异已固化在脚本里，不必再手工切目录）
 **迁移执行验证**：`bash db/migrations/verify/run_verify.sh`（需 Docker 或 `DATABASE_URL`；001–006 断言组 A–P 共 84 条 × 2 轮）
 **前端演示**：`python web/serve.py`（默认 9090，五服务进程内拉起；端口被系统保留时逐个 `--experiment-port 18081` 等覆盖）
@@ -281,7 +281,7 @@ prediction-url 错位修正。
 **立场**：反代不吞契约问题；前端显式携带租户/幂等头（不由代理注入）；
 demo 存储是内存替身但门禁不弱化；UI 渲染细节人工验收，单测钉传输面契约。
 
-### 17. [ ] 未完成事项总清单（截至 R3.12 · 2026-12-07 汇总）
+### 17. [ ] 未完成事项总清单（截至 R3.14 · 2026-12-08 汇总）
 
 > 汇集散落在 §5–§16 各轮「遗留替身」与 ITERATION_BACKLOG §6 的全部未完成项，
 > 按优先序分四类。此处为唯一待办清单，完成一项即在此勾选并回填出处轮次。
@@ -294,8 +294,12 @@ demo 存储是内存替身但门禁不弱化；UI 渲染细节人工验收，单
   快照/特征集行主键 uuid 化，注册行 FK 解析真实 uuid（snapshot_uuid_of），
   事件/provenance 保持契约 pattern code（口径分流）；DemoStore 登记表强制
   mapping 写侧校验（坏列 demo 即暴露）
-- [ ] **约束库 T0 重建落表**：`doe_design.params_json.candidates` 写入端（补全候选池
-  生产侧，与 DbPoolReader 读侧对齐；现 demo 栈由装配器代写）
+- [x] **约束库 T0 重建落表**（已交付，2026-12-08，R3.14）：`datahub/constraint_pool.py`
+  生产写入端（`ConstraintPoolWriter` 按 code 幂等 + 内容寻址 `pool_version` +
+  形状/公式互逆/无标签字段校验 + pg 列口径预检）+ `generate_candidates`（约束边界与
+  blocking 规则确定性重建，uuid5 稳定 id，不从结果反推）；`x_to_formula` 生产反变换
+  单一来源；demo 改走写入端，`doe_design` 纳入 `DemoStore._PG_VALIDATED`，读侧
+  `DbPoolReader` 端到端可消费。453 → 471 项（datahub 17 + web 1）
 - [ ] **B08 后续**：配方工作台表单对接真实导入 CSV（现 demo 固定合成批次）；
   模型卡页面（GET /models/{v}/model-card 契约已有、页面未接）
 - [ ] **quality_rule 扩展**：工艺规则 R-05 仅温度下限，工艺边界完整化属规则库扩展

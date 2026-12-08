@@ -67,7 +67,7 @@ MinIO 接通后替换 `RegistrySurrogate` 的 ref 解析层，接口不变。
 | `TreeEnsemble` | 与回放 `BaggedEnsemble` 同算法（同 seed 逐位一致，等价测试钉住）；`to_artifact` / `from_artifact` JSON 往返 |
 | `save_artifact` / `load_artifact` | 落表 + checksum 复算（不匹配拒载）；同版本重发拒绝 |
 | `RegistrySurrogate` | 读真 DDL 口径 `model_registry`（version/stage/artifact_ref）→ 工件 → 单指标 surrogate（predict/predict_std/X_fit）；stage ∈ {registered,shadow,canary,production} 可载，deprecated 拒绝；非 `db://` ref 拒绝（MinIO 待接）；指标缺失拒绝 |
-| `DbPoolReader` | `doe:{code}` → `doe_design.params_json.candidates`（约束库 T0 重建落表的读取端；形状校验）；写入端属约束库接真，另切片 |
+| `DbPoolReader` | `doe:{code}` → `doe_design.params_json.candidates`（约束库 T0 重建落表的读取端；形状校验）；写入端已由 R3.14 `datahub.constraint_pool.ConstraintPoolWriter` 接真，读写同字段口径 |
 | `assemble_service` | main 与单测共用的真库装配：bundle 从 registry 行构造（feature_set_version 经 `feature_set` 表解析，缺失拒绝——provenance 不容猜测）；`metrics_allowed` 装配指标绑定（单指标 surrogate，越界指标 400——防 provenance 混淆） |
 
 **训练侧落工件**：~~`save_artifact` API 就绪，skeleton/lifecycle 注册链路接线属

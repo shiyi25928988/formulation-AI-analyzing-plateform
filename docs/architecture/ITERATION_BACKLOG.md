@@ -105,27 +105,27 @@
 | R3.12 | 2026-12-07 | B08 前端启动：配方工作台 / Pareto 图 / 实验台，五链路一起接 | `web/` 三件——静态 SPA（vanilla JS 零框架零构建：四页签配方工作台/Pareto/推荐·实验/数据面）+ `serve.py` 标准库静态托管 + `/api/{svc}` 反代（原样转发不吞契约；前端显式带 X-Tenant-Id/Idempotency-Key）+ `demo_stack.py` demo 装配器（DemoStore=SkeletonStore+uuid 主键+resolve_master+信封 emit，单一存储驱动五个生产服务层原样运行；训练走 R3.11 工件链路，推荐/优化/预测消费同一注册版本；doe:DEMO-POOL 候选池落表）；§16.3 降级提示全落地——五服务健康灯 8s 轮询 + 降级横幅、severe OOD 红色拒答卡、calibrated=false 显式标注、解释 deferred 提示、Pareto 剔除三分类披露、推荐 severe 披露而非剔除；**推荐 → 一键采纳 → 九态流转闭环可点**；接线实测修复：optimization main() predictions→metrics 形状错位（全部候选误判 severe 的真 bug，`prediction_response_to_metrics` 单一适配函数）、get_front 补 rejected/evaluations 披露、端口默认值冲突与 prediction-url 错位（8081→8082，optimization 默认端口 8083）；426→441 项（web 套件 15 项，CI 十三套件 --expect 441） | `7386371`、`14954a8` |
 
 | R3.13 | 2026-12-08 | 真库写侧接线：uuid FK 图谱 + recommendation 批次落表 | migration 006 `recommendation.batch_code`（补列 + UNIQUE(tenant_id, batch_code) + down + P 组 7 条断言 × 2 轮；契约批次标识第四次无处可放——事件信封/expression/priority 后第四次）；批次落表端口 `batch_writer` + `pg_batch_writer`（成功推荐先持久化后广播——outbox 精神；落表失败 = 批次失败 retryable；batch_id=doe uuid FK / input_snapshot_id=快照 uuid FK）；experiment 采纳双口径（RB- pattern 按 batch_code 解析 uuid 落 `recommendation_id` + 回写 accepted/decided_by/decided_at；uuid 直存兼容）；**口径分流**：快照/特征集行主键 uuid 化（SkeletonStore ID_FACTORIES）、skeleton step2 快照真 DDL 口径（code=SNP pattern、骨架元数据进 scope_json）、注册行 FK 解析真实 uuid（`snapshot_uuid_of`，缺失拒入册）、事件/provenance 保持契约 pattern code（`ModelRegistered` payload 首版 uuid 违规被契约守护测试逮住后修正，register 增 `dataset_snapshot_code`）；DemoStore 登记表强制 mapping 写侧校验 + spec.defaults（坏列 demo 即暴露）；441→453 项（skeleton 27/lifecycle 45/experiment 44/AL 57/web 17，CI --expect 453）；迁移实机验证本机无 PG16 镜像（网络代理拒 docker.io），由 CI migrations job 守护 | `8e286c7`、`fd66080` |
+| R3.14 | 2026-12-08 | T0 约束库重建写入端：候选池落表与读侧对齐 | `datahub/constraint_pool.py`：`x_to_formula` 生产反变换（此前只在 demo；物料身份显式传入，post_cure 仅 0/150，与 `formula_to_x` 互逆按 1e-9 校验）+ `generate_candidates`（约束边界 + 落表 blocking 向量谓词的 LHS 分层确定性重建，uuid5 稳定 id，规则命中计数留痕；结果不进入生成器签名）+ `ConstraintPoolWriter`（按 code 幂等、异内容 PoolConflict、内容寻址 `pool_version`、候选字段恰为 candidate_id/x/formula——measured/label 混入即拒，写前过 mapping.build_insert）；`doe_design.params_json` 承载 candidates/constraint_set_version/pool_version/candidate_count/source_ref/method（无新列、无 migration）；demo 装配器改走写入端、`doe_design` 纳入 DemoStore._PG_VALIDATED、DbPoolReader 端到端可消费；453→471 项（datahub 97→114 新增 17 项套件，web 17→18），CI --expect 471 | 待回填 |
 
 ---
 
-## 6. 下一轮（R3.14）建议
+## 6. 下一轮（R3.15）建议
 
-> R3 首轮 B05、R3.1–R3.2 保留项、R3.3–R3.13（data-hub-svc / experiment-svc /
+> R3 首轮 B05、R3.1–R3.2 保留项、R3.3–R3.14（data-hub-svc / experiment-svc /
 > prediction-svc / lineage_edge / optimization-svc / active-learning-svc 服务层 /
 > HTTP 层与事件总线 / surrogate·pool 接真 / 训练侧落工件 / **B08 前端启动** /
-> **真库写侧接线**）均已交付（见 §5 迭代记录）；R2 验收汇总见
+> **真库写侧接线** / **T0 约束库重建写入端**）均已交付（见 §5 迭代记录）；R2 验收汇总见
 > `docs/architecture/R2-ACCEPTANCE-SUMMARY.md` §7。
 
 **已完成**：B05；B08 前端启动；真库写侧接线（uuid FK 图谱 + 批次落表 + 采纳
-双口径 + DemoStore 对齐 pg 写侧，HANDOFF §17.1 首项勾销）；保留项 1/2/3/4/6
+双口径 + DemoStore 对齐 pg 写侧，HANDOFF §17.1 首项勾销）；T0 候选池写入端
+（约束重建 + 生产写入端口 + 读侧对齐，HANDOFF §17.1 次项勾销）；保留项 1/2/3/4/6
 闭环 + 保留项 5 的 model_registry / feature_set / dataset_snapshot 口径收口；
 可运行服务 5/9 + web 原型。
 
-**下一主矛盾**：**约束库 T0 重建落表**（`doe_design.params_json.candidates`
-写入端——补全候选池生产侧，与 DbPoolReader 读侧对齐，现 demo 由装配器代写）；
-或 **B08 后续**（配方工作台对接真实导入 CSV + 模型卡页面——GET
-/models/{v}/model-card 契约已有）；或 quality_rule 工艺边界扩展（R-05 仅温度
-下限）。**其后**：B10 权限矩阵细表 + RLS 策略细表测试（P2）、B11 气隙离线包与
+**下一主矛盾**：**B08 后续**（配方工作台对接真实导入 CSV——现 demo 固定合成批次；
+模型卡页面——GET /models/{v}/model-card 契约已有、页面未接）；或 **quality_rule
+工艺边界扩展**（R-05 仅温度下限，工艺边界完整化属规则库扩展）。**其后**：B10 权限矩阵细表 + RLS 策略细表测试（P2）、B11 气隙离线包与
 三层回滚演练（P2）、B13 剩余的 import-linter 与 OpenAPI diff、事件投递
 outbox 化（AL 批次落表已按「先持久化后广播」走半程）。
 

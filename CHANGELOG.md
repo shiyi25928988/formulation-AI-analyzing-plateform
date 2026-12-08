@@ -5,6 +5,49 @@
 
 ---
 
+## [R3.14 · T0 约束库重建写入端：候选池落表与读侧对齐] · 2026-12-08
+
+**主矛盾**：候选池读侧（`DbPoolReader`）已接真，但写入端只有 demo 装配器直接
+`store.insert("doe_design", …)` 代写——没有生产写入端口，也没有「候选池由约束库在
+T0 重建、不从结果反推」的落表纪律（架构 §17.2 陷阱三）。本切片补写入端口与
+约束重建生成器，并让 demo 改走同一端口。
+
+### 新增
+
+- **`datahub/constraint_pool.py`**：`x_to_formula` —— FS-v1.0 八维 → 契约
+  FormulaSpec 的**生产反变换**（此前只活在 demo；post_cure 仅接受 0/150 二值，
+  物料身份显式传入不猜；与 `formula_to_x` 互逆，phr 缩放回环按 1e-9 校验）；
+  `generate_candidates` —— 按约束边界 + 落表 blocking 规则集确定性重建（LHS 分层
+  + 向量谓词过滤，规则命中计数留痕；候选 id 为 uuid5，稳定可复现，不来自实验结果）；
+  `ConstraintPoolWriter` —— 生产写入端口（形状/公式互逆/无测量标签字段校验、
+  内容寻址 `pool_version`、按 code 幂等、异内容冲突拒绝覆盖、写前过
+  `mapping.build_insert` 真 DDL 列口径）
+- **落表纪律**：`doe_design.params_json` 同时写 `candidates` /
+  `constraint_set_version` / `pool_version` / `candidate_count` / `source_ref` /
+  `method`；候选行字段**恰为** `candidate_id / x / formula`，混入 measured/value/
+  label 即拒（结果反推候选池在写入端被机械挡住）
+- **demo 接线**：`web/demo_stack.py` 不再自写候选池行，改调 `ConstraintPoolWriter`；
+  `doe_design` 纳入 `DemoStore._PG_VALIDATED`；反变换单一来源迁到生产模块
+
+### 测试
+
+- **453 → 471**（+18：datahub 17 项新套件 `test_constraint_pool.py`，web 1 项
+  demo 落表元数据断言）；CI `--expect` 同步 471；契约校验 PASS、红线扫描通过
+- 新钉：公式互逆与物料/维度/post_cure 守卫、生成确定性与 uuid 稳定性、R-05
+  温度下限过滤与规则版本变更改池、空池拒绝、无结果字段、内容版本、按 code
+  幂等/异内容冲突、写后 `DbPoolReader` 可消费、生成→写入→读取端到端
+
+### 立场
+
+- 重建只认约束：生成器签名不含 store / measured / test_result；结果回流修正
+  约束库属后续闭环，不得反向污染 T0 候选池
+- T0 不可变：同 code 同内容重放安全（幂等），同 code 异内容不覆盖（换 code/
+  新版本重建）——真库 `UNIQUE(tenant_id, code)` 兜底
+- 与 R3.13 口径一致：行侧 uuid、契约侧 code；本轮 `doe_design` 无新列（真 DDL
+  的 `params_json` 已足够承载元数据），不新增 migration
+
+---
+
 ## [R3.13 · 真库写侧接线：uuid FK 图谱 + recommendation 批次落表] · 2026-12-08
 
 **主矛盾**：注册三表（model_registry / feature_set / dataset_snapshot）行口径虽已对齐真 DDL（R3.11），但快照/特征集行主键仍是骨架可读前缀、注册行 FK 无 uuid 图谱语义；推荐批次只有进程内任务态，契约批次标识（RB-YYYYMMDD-xxxxxxxx）无处可放——experiment 采纳无法反查批次，「批次语义悬空」。本切片把 uuid FK 图谱与批次落表接真。
